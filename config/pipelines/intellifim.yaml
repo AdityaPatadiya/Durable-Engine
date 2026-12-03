@@ -1,0 +1,10 @@
+id: intellifim
+name: IntelliFIM security event archive
+description: Independent canonical Kafka subscriber; original payloads retained.
+destinations:
+  - name: security-archive
+    kind: sqlite
+    format: cloudevents
+    ordered: true
+    rate_per_second: 1000
+    required_fields: [host_id]

@@ -1,0 +1,18 @@
+id: orders
+name: Order status projection
+description: Attach a real order service with atomic receipts and stale-version protection.
+destinations:
+  - name: order-service
+    kind: http
+    endpoint: http://127.0.0.1:8090/inbox
+    idempotency: receipt
+    receipt_url: http://127.0.0.1:8090/receipts/{delivery_id}
+    format: cloudevents
+    required_fields: [order_id, version, status]
+    event_types: [order.updated]
+    ordered: true
+    rate_per_second: 100
+    retry_base_seconds: 0.1
+  - name: audit-archive
+    kind: sqlite
+    rate_per_second: 1000

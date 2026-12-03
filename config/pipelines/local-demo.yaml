@@ -1,0 +1,11 @@
+id: local-demo
+name: Local durable archive
+destinations:
+  - name: archive
+    kind: sqlite
+    rate_per_second: 1000
+  - name: retry-demo
+    kind: mock
+    fail_first: 1
+    retry_base_seconds: 0.1
+    rate_per_second: 1000

@@ -1,5 +1,17 @@
 .coverage
 venv
 __pycache__/
+.venv/
+.pytest_cache/
+dist/
+output/dashboard/
+output/platform/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.egg-info/
+build/
 log.txt
 Future_Scope.txt
+debug_info.md
+Project_Informations.txt

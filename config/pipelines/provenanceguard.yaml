@@ -1,0 +1,10 @@
+id: provenanceguard
+name: ProvenanceGuard event archive
+description: Sensor, alert and chain-feedback events from producer-side disk outboxes.
+destinations:
+  - name: pallet-archive
+    kind: sqlite
+    format: cloudevents
+    ordered: true
+    rate_per_second: 500
+    required_fields: [pallet_id, timestamp]

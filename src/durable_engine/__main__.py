@@ -10,6 +10,7 @@ import structlog
 
 from durable_engine.app import DurableEngine
 from durable_engine.config.loader import load_config
+from durable_engine.durable.cli import register
 from durable_engine.observability.structured_log import setup_logging
 from durable_engine.resilience.dlq_replay import replay_dlq
 
@@ -84,8 +85,31 @@ def main(
     sys.exit(exit_code)
 
 
+@click.command("dashboard")
+@click.option("--host", default="127.0.0.1", show_default=True, help="Dashboard bind address.")
+@click.option("--port", default=8088, type=click.IntRange(1, 65535), show_default=True)
+@click.option(
+    "--data-dir",
+    type=click.Path(path_type=Path),
+    default="output/dashboard",
+    show_default=True,
+    help="Directory for isolated dashboard runs and their history.",
+)
+def dashboard(host: str, port: int, data_dir: Path) -> None:
+    """Start the local durable platform and the existing mock file-run dashboard."""
+    from aiohttp import web
+
+    from durable_engine.dashboard.server import create_app
+
+    web.run_app(create_app(data_dir), host=host, port=port)
+
+
+main.add_command(dashboard)
+
 # Register DLQ replay as a subcommand
 main.add_command(replay_dlq, name="dlq-replay")
+
+register(main)
 
 if __name__ == "__main__":
     main()

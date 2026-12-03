@@ -1,0 +1,145 @@
+{
+  "validated_at": "2026-12-02T10:36:35.102919+00:00",
+  "scope": "Local, single-host validation; no uptime or physical power-loss certification",
+  "default_suite": {
+    "tests": 127,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 4,
+    "passed": 123
+  },
+  "live_attachments": {
+    "tests": 5,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 5
+  },
+  "failure_lab": {
+    "ok": true,
+    "checks": [
+      {
+        "name": "Process dies after receiver commit; restart produces one effect",
+        "passed": true,
+        "evidence": {
+          "child_exit": 86,
+          "before": "inflight",
+          "after": "succeeded",
+          "attempts": 2,
+          "receiver_rows": 1,
+          "lease_clock": "advanced in isolated lab after real process termination"
+        }
+      },
+      {
+        "name": "Recovered journal remains internally consistent",
+        "passed": true,
+        "evidence": {
+          "verification": {
+            "ok": true,
+            "errors": [],
+            "audit_entries": 7,
+            "head": "9f421069b29ce41c66a7c7c900cc32cf3a9525e0ba12e4b95e9084ed08fd0d9d",
+            "scope": "Local integrity check; not independently anchored or proof against full-database rewriting"
+          }
+        }
+      },
+      {
+        "name": "Lost HTTP response: retain uncertainty without blind replay",
+        "passed": true,
+        "evidence": {
+          "mode": "none",
+          "state": "uncertain",
+          "attempts": 1,
+          "receiver_effects": 1
+        }
+      },
+      {
+        "name": "Lost HTTP response: reconcile an atomic receiver receipt",
+        "passed": true,
+        "evidence": {
+          "mode": "receipt",
+          "state": "succeeded",
+          "attempts": 2,
+          "receiver_effects": 1
+        }
+      },
+      {
+        "name": "Altered stored payload is detected",
+        "passed": true,
+        "evidence": {
+          "errors": [
+            "Payload hash mismatch: e89afd9b96629638a1cafec351a75caf64d3e9bb31c72634c85bba13a581c4df"
+          ]
+        }
+      }
+    ]
+  },
+  "installed_wheel_failure_lab": {
+    "ok": true,
+    "assertions": 5
+  },
+  "browser": {
+    "ok": true,
+    "eventId": "3bfe9345-3769-4fb5-8f88-972336c58ea4",
+    "checks": [
+      "publish",
+      "inspect",
+      "pipeline revision",
+      "real failure lab",
+      "integrity verification",
+      "legacy file demo",
+      "mobile overflow",
+      "browser errors",
+      "uncertain replay guard",
+      "operator reconciliation without resending",
+      "readable mobile experiment columns"
+    ],
+    "mobile_layout": {
+      "text_width": 232,
+      "viewport": 390,
+      "overflow": false
+    }
+  },
+  "docker": {
+    "ok": true,
+    "storage": "SQLite 3.46.1 / DELETE / synchronous=FULL",
+    "durable_deliveries": 2,
+    "all_experiment_assertions": true,
+    "installed_pipelines": [
+      "intellifim",
+      "local-demo",
+      "provenanceguard"
+    ],
+    "verification": {
+      "ok": true,
+      "errors": [],
+      "audit_entries": 81,
+      "head": "553903fdea08bb322c84e635361993daaeaeb19ec38a65d84e597d6b517b1e6d",
+      "scope": "Local integrity check; not independently anchored or proof against full-database rewriting"
+    },
+    "before_restart": 11
+  },
+  "restart": {
+    "ok": true,
+    "event_count": 12,
+    "deliveries": {
+      "succeeded": 24
+    },
+    "storage": "SQLite 3.46.1 / DELETE / synchronous=FULL",
+    "integrity": true
+  },
+  "static_checks": {
+    "ruff": "All checks passed!\n14 files already formatted",
+    "mypy": "Success: no issues found in 11 source files"
+  },
+  "journal_schema": 2,
+  "pushed": false,
+  "published": false,
+  "remaining_limits": [
+    "Single-host storage",
+    "Completed-event retention is manual",
+    "No independently anchored audit proof",
+    "Live Cassandra/DynamoDB/RabbitMQ not certified",
+    "No exported OpenTelemetry spans or multi-tenant RBAC"
+  ]
+}

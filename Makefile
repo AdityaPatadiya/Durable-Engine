@@ -1,4 +1,5 @@
 .PHONY: install dev test lint format run clean docker-build docker-up \
+	dashboard dashboard-docker \
 	helm-template helm-lint helm-install helm-upgrade helm-uninstall \
 	k8s-staging k8s-production \
 	k8s-apply-stable-service k8s-apply-stable-ingress k8s-apply-stable-switch \
@@ -58,6 +59,12 @@ format:
 
 run:
 	python -m durable_engine --config config/default.yaml
+
+dashboard:
+	python -m durable_engine dashboard
+
+dashboard-docker:
+	$(DOCKER_COMPOSE) -f docker-compose.dashboard.yml up --build
 
 run-live:
 	python -m durable_engine --config config/live.yaml
@@ -348,3 +355,17 @@ ecr-push: ecr-login
 	docker tag $(ECR_REPO):$(ECR_TAG) $$URI:$(ECR_TAG); \
 	docker push $$URI:$(ECR_TAG); \
 	echo "Pushed $$URI:$(ECR_TAG)"
+
+# Local durable integration platform (no cloud actions).
+.PHONY: platform failure-lab test-platform test-live-attachments
+platform:
+	python -m durable_engine serve
+
+failure-lab:
+	python -m durable_engine lab
+
+test-platform:
+	python -m pytest tests/integration/test_durable_platform.py --no-cov
+
+test-live-attachments:
+	bash scripts/validate_live.sh
