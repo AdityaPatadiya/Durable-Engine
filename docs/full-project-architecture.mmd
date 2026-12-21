@@ -1,0 +1,269 @@
+%%{init: {"theme":"base","themeVariables":{"fontSize":"16px","fontFamily":"Arial","primaryColor":"#edf4ef","primaryTextColor":"#203d32","primaryBorderColor":"#53795c","lineColor":"#6a7b70"},"flowchart":{"curve":"basis","nodeSpacing":24,"rankSpacing":40}}}%%
+flowchart TB
+
+  subgraph SOURCES["1. PEOPLE, APPLICATIONS AND EVENT SOURCES"]
+    APP["Website, application or another company's software"]
+    SDK["Independent Python client or HTTP client<br/>Publish events; start and track workflows; add case notes"]
+    OUTBOX[("Optional producer SQLite outbox<br/>Persist locally; forward in background; retain until acceptance")]
+    FIM["IntelliFIM Kafka topics<br/>Normalized, correlated, scored and threat events"]
+    BRIDGE["Independent Kafka bridge<br/>Stable event identity; optional canonical-schema validation"]
+    PG["ProvenanceGuard producer hooks<br/>Sensor packets, alerts and chain feedback"]
+    IMPORT["Durable CSV / JSONL file importer<br/>Content-based identity and resumable offsets"]
+    PEOPLE["Administrator, manager, operator or viewer"]
+    PARTNER["Supplier / partner"]
+    APP --> SDK
+    SDK --> OUTBOX
+    FIM --> BRIDGE
+    PG --> OUTBOX
+  end
+
+  subgraph ACCESS["2. DASHBOARD, PUBLIC API AND ACCESS CONTROL"]
+    UI["Local HTML / CSS / JavaScript dashboard<br/>Forms, tables, polling and larger readable text"]
+    PORTAL["Separate partner portal<br/>Own document requests, uploads and review status"]
+    GUARD["HTTP access checks<br/>Bearer identity; workspace roles; partner ownership<br/>Origin / content checks; optional event-ingress HMAC"]
+    EVENTAPI["Event ingestion API<br/>POST /v1/pipelines/{pipeline}/events"]
+    BIZAPI["Business API<br/>Runs, approvals, cases, documents, applications and synchronization"]
+    TOOLS["Delivery tools<br/>Ledger, frozen payload inspection, attempts, receipts and recovery"]
+    PEOPLE --> UI
+    PARTNER --> PORTAL
+    UI --> GUARD
+    PORTAL --> GUARD
+    SDK --> GUARD
+    OUTBOX --> GUARD
+    BRIDGE --> GUARD
+    GUARD --> EVENTAPI
+    GUARD --> BIZAPI
+    GUARD --> TOOLS
+  end
+
+  subgraph CONFIG["3. WORKFLOW BUILDER, CONNECTORS AND REUSABLE TEMPLATES"]
+    BUILDER["Visual workflow builder<br/>Drag blocks; connect dependencies; define input fields<br/>Configure conditions, bindings, approvals and document steps"]
+    TEMPLATES["Five installable templates<br/>Order fulfillment; shipment change; IntelliFIM investigation<br/>Supplier invoice; warehouse-storefront synchronization"]
+    APPCFG["Guided application setup<br/>Local / HTTP profiles; custom methods and paths<br/>GitHub owner/repository; environment secret references"]
+    VALIDCFG["Validate and version definitions<br/>Reject dependency cycles and invalid result references<br/>Validate input schemas and compatible connector actions"]
+    UI --> BUILDER
+    UI --> TEMPLATES
+    UI --> APPCFG
+    TEMPLATES --> BUILDER
+    BUILDER --> VALIDCFG
+    APPCFG --> VALIDCFG
+  end
+
+  subgraph ACCEPT["4. DURABLE EVENT ACCEPTANCE AND CONDITIONAL FAN-OUT"]
+    ENVELOPE["Validate restricted CloudEvents JSON envelope<br/>Identity, source, payload limits and trace context"]
+    DEDUP{"Already accepted with the same<br/>pipeline, source and event ID?"}
+    EXISTING["Identical content: return existing acceptance<br/>Different content: reject identity conflict"]
+    ROUTE["Apply persisted backlog limits; select destination routes<br/>Event-type filters and payload conditions"]
+    RENDER["Apply field mappings and required-field checks<br/>Serialize CloudEvents / raw JSON / JSON / Protobuf / XML / Avro / CQL map"]
+    TRIGGERS["Find matching enabled workflow triggers<br/>Pipeline + event type + condition; validate workflow input"]
+    TX["ONE SQLite acceptance transaction<br/>Event + frozen destination jobs + matching workflow runs<br/>Configuration snapshots, audit entry and file-import checkpoint"]
+    ACK["Acceptance response after commit<br/>Accepted work can continue asynchronously"]
+    EVENTAPI --> ENVELOPE
+    IMPORT --> ENVELOPE
+    ENVELOPE --> DEDUP
+    DEDUP -->|Yes| EXISTING
+    DEDUP -->|New identity| ROUTE
+    ROUTE --> RENDER --> TRIGGERS --> TX --> ACK
+    VALIDCFG -.->|Current pipeline and workflow definitions| ROUTE
+    VALIDCFG -.-> TRIGGERS
+    ACK -.->|Release accepted outbox entries| OUTBOX
+    ACK -.->|Commit only the processed Kafka partition offset| BRIDGE
+  end
+
+  subgraph DELIVERY["5. PERSISTENT DESTINATION DELIVERY ENGINE"]
+    DCLAIM["Claim ready destination jobs<br/>Leases and fencing; destination concurrency<br/>Shared rate gates; optional ordering by subject"]
+    DSEND["Check frozen payload hash; persist sending marker<br/>Stable delivery ID and payload hash<br/>Propagate trace context and configured HTTP credentials / signatures"]
+    DADAPTER["Destination adapters<br/>SQLite receiver; HTTP; Kafka; gRPC<br/>Message queue and wide-column adapters; deterministic mock"]
+    DRESULT{"Observed destination outcome"}
+    DSUCCESS["Succeeded<br/>Acknowledgement or matching committed receipt"]
+    DRETRY["Retryable and safe to repeat<br/>Backoff, attempt budget and Retry-After cooldown"]
+    DFAIL["Failed or uncertain<br/>Unknown external effects stay visible"]
+    RECOVER["Recovery tools<br/>Receipt lookup; evidence-based operator resolution<br/>Replay original bytes; uncertain replay requires explicit risk acceptance"]
+    TX --> DCLAIM --> DSEND --> DADAPTER --> DRESULT
+    DRESULT -->|Acknowledged| DSUCCESS
+    DRESULT -->|Repeat-safe retry| DRETRY --> DCLAIM
+    DRESULT -->|Rejected or ambiguous| DFAIL
+    TOOLS --> RECOVER
+    DFAIL --> RECOVER
+    RECOVER -->|Authorized replay / confirmed not applied| DCLAIM
+    RECOVER -->|Verified completion assertion| DSUCCESS
+  end
+
+  subgraph WORKFLOW["6. MULTI-STEP BUSINESS WORKFLOW ENGINE"]
+    START["Manual or application-triggered workflow start<br/>Validate input schema and stable request key<br/>Save workflow / connection snapshots and create or reuse a case"]
+    WCLAIM["Workflow runner claims ready steps<br/>Wait for completed or skipped dependencies<br/>Resolve input, earlier step results, source event and case context"]
+    WHEN{"Does this step's<br/>optional branch rule match?"}
+    SKIP["Mark step skipped"]
+    KIND{"Step type"}
+    RULE["Condition step<br/>Typed comparisons, exists, contains, in, all / any<br/>Save matched true / false for downstream branching"]
+    SET["Prepare-values step<br/>Bind and pass typed values to later steps"]
+    ACTION["Application-action step<br/>Bind inputs; freeze request; resolve secret references<br/>Execute with stable action identity"]
+    INBOX["Business approval inbox<br/>Assigned reviewer role; current proposal; allowed editable fields"]
+    DECISION{"Reviewer decision"}
+    APPROVE["Approve with note<br/>Validate permitted edits against saved input schema<br/>Record actor and decision; release dependent steps"]
+    REJECT["Reject with note<br/>Stop this run's remaining actions<br/>Earlier completed effects remain recorded"]
+    WRESULT{"Application-action outcome"}
+    WRETRY["Scheduled repeat-safe retry<br/>Bounded attempts; saved original request"]
+    ATTENTION["Run needs attention<br/>Failed / uncertain step; inspect before authorizing retry"]
+    ADVANCE["Persist step result and case timeline<br/>Pass result to dependent steps"]
+    FINISHED{"All steps completed<br/>or skipped?"}
+    COMPLETE["Workflow complete<br/>Refresh the shared business-case state"]
+    BIZAPI --> START
+    VALIDCFG -.-> START
+    START --> WCLAIM
+    TX -->|Matching runs already persisted in the event transaction| WCLAIM
+    WCLAIM --> WHEN
+    WHEN -->|No| SKIP --> ADVANCE
+    WHEN -->|Yes / no rule| KIND
+    KIND -->|Condition| RULE --> ADVANCE
+    KIND -->|Prepare values| SET --> ADVANCE
+    KIND -->|Application action| ACTION
+    KIND -->|Human approval| INBOX --> DECISION
+    DECISION -->|Approve / edit and approve| APPROVE --> ADVANCE
+    DECISION -->|Reject| REJECT
+    WRESULT -->|Success| ADVANCE
+    WRESULT -->|Safe retry| WRETRY --> WCLAIM
+    WRESULT -->|Failed / uncertain| ATTENTION
+    ATTENTION -->|Explicitly authorized retry| WCLAIM
+    ADVANCE --> FINISHED
+    FINISHED -->|More steps| WCLAIM
+    FINISHED -->|Yes| COMPLETE
+  end
+
+  subgraph APPS["7. BUSINESS APPLICATION CONNECTORS"]
+    LOCAL["Persistent local application examples<br/>Warehouse stock checks and reservations; storefront records<br/>Tickets; shipments and instructions; invoices; recorded notifications"]
+    HTTP["Configured external HTTP applications<br/>Custom action paths and URL parameters<br/>Bearer / HMAC; declared receiver idempotency"]
+    GITHUB["GitHub issue connector<br/>Investigation title/body to issue<br/>Return issue number and URL as common ticket fields"]
+    WEBHOOK["Outbound webhook connector<br/>Send a bound payload to a configured service"]
+    ACTION --> LOCAL
+    ACTION --> HTTP
+    ACTION --> GITHUB
+    ACTION --> WEBHOOK
+    LOCAL --> WRESULT
+    HTTP --> WRESULT
+    GITHUB --> WRESULT
+    WEBHOOK --> WRESULT
+    APPCFG -.-> ACTION
+  end
+
+  subgraph DOCUMENTS["8. PARTNER DOCUMENT EXCHANGE AND INVOICE REVIEW"]
+    REQUEST["Document workflow step<br/>Create request scoped to case, supplier and purchase order<br/>Wait for reviewed document fields"]
+    UPLOAD["Partner or internal upload<br/>Check case / supplier ownership, file type, size and workspace quota<br/>Save original file, content hash and metadata"]
+    EXTRACT["Resource-bounded extraction subprocess<br/>PDF text: pypdf; scanned PDF / image: Poppler and Tesseract<br/>Structured JSON / CSV and labeled text invoices"]
+    MATCH["Validate invoice against immutable purchase order<br/>Supplier, currency, total, SKU, quantity and unit price"]
+    DOCREVIEW["Human invoice review<br/>Download original; inspect extraction; correct fields; recheck PO<br/>Extraction failures remain available for manual field entry"]
+    DOCDECIDE{"Review decision"}
+    RELEASE["Approve only a valid matching invoice<br/>Record reviewer and note; fulfill request<br/>Pass reviewed fields to the next workflow step"]
+    PO["Purchase-order form and API<br/>Create immutable supplier purchase orders"]
+    KIND -->|Document| REQUEST
+    REQUEST -->|Visible only in the supplier's inbox| PORTAL
+    BIZAPI -->|Scoped document upload| UPLOAD
+    UPLOAD --> EXTRACT --> MATCH --> DOCREVIEW --> DOCDECIDE
+    BIZAPI -->|Review or correct| DOCREVIEW
+    DOCREVIEW -->|Correct and recheck| MATCH
+    DOCDECIDE -->|Approve and matched| RELEASE --> ADVANCE
+    DOCDECIDE -->|Reject, request remains open for replacement| REQUEST
+    BIZAPI --> PO
+    PO -.-> MATCH
+  end
+
+  subgraph SYNC["9. TWO-WAY APPLICATION SYNCHRONIZATION"]
+    SYNCCFG["Synchronization setup<br/>Choose two connections, collections, identity keys and field mappings<br/>Each field is owned by left, right or human review"]
+    SYNCSTART["Manual preview or scheduled execution<br/>Snapshot configuration and connection settings"]
+    READBOTH["Read versioned records from both applications<br/>Local records or configured HTTP records adapter"]
+    COMPARE["Match records by identity and compare mapped fields<br/>Copy owned values in the required direction<br/>Bootstrap missing counterpart records; equal values create no writes"]
+    PLAN["Persist proposed changes and manual field differences"]
+    DRYRUN{"Preview requested?"}
+    PREVIEW["Show saved preview<br/>Application records remain unchanged"]
+    APPLY["Apply approved preview or scheduled plan<br/>Compare expected record version; use stable change identity"]
+    SYNCRESULT{"Synchronization result"}
+    SYNCATTENTION["Synchronization needs inspection<br/>Stale version or uncertain write; keep recorded results<br/>Refresh records before planning again"]
+    SYNCREVIEW["Human conflict review<br/>Choose left or right value and record a note<br/>Recheck source values and target version before writing"]
+    SYNCDONE["Persist synchronization outcome<br/>Update conflict cases and timeline"]
+    BIZAPI --> SYNCCFG
+    SYNCCFG --> SYNCSTART
+    BIZAPI -->|Preview / apply commands| SYNCSTART
+    SYNCSTART --> READBOTH --> COMPARE --> PLAN --> DRYRUN
+    DRYRUN -->|Yes| PREVIEW
+    DRYRUN -->|No / scheduled execution| APPLY
+    PREVIEW -->|User applies| APPLY --> SYNCRESULT
+    READBOTH -.-> LOCAL
+    READBOTH -.-> HTTP
+    APPLY -.->|Version-checked writes to either application| LOCAL
+    APPLY -.->|Version-checked HTTP writes| HTTP
+    SYNCRESULT -->|Manual field differences| SYNCREVIEW --> SYNCDONE
+    SYNCRESULT -->|No remaining differences| SYNCDONE
+    SYNCRESULT -->|Stale version / uncertain write| SYNCATTENTION
+    SYNCATTENTION -->|Start a fresh preview after inspection| SYNCSTART
+  end
+
+  subgraph LEGACY["10. ORIGINAL FILE / STREAM FAN-OUT ENGINE - SEPARATE EXECUTION PATH"]
+    LSOURCE["File readers: CSV, JSONL and fixed-width<br/>Live-source modules: Kafka, webhook, WebSocket and PostgreSQL CDC<br/>Optional dependencies and services required for live sources"]
+    LREAD["Read records in batches<br/>Optional file read-position checkpoints"]
+    LQUEUE["Bounded per-destination queues<br/>Backpressure; concurrent dispatcher workers"]
+    LTRANSFORM["Per-destination transformation<br/>JSON, Protobuf, XML, Avro and CQL map"]
+    LSEND["Per-sink execution<br/>Rate limiting; retries with exponential backoff<br/>Circuit breakers; live-sink auth / TLS options<br/>Configurable mock or live mode"]
+    LSINK["Configured sinks<br/>REST, gRPC, Kafka / RabbitMQ<br/>Cassandra / ScyllaDB / DynamoDB"]
+    DLQ[("Rotating JSONL dead-letter files<br/>Failed record, destination, attempts and error metadata")]
+    LREPLAY["Manual DLQ replay CLI<br/>Filter failures and resubmit selected records"]
+    LEGACYUI["Original dashboard demo<br/>Upload/sample runs; charts; destination results; failed-record inspection"]
+    UI --> LEGACYUI
+    LEGACYUI -->|File demo uses mock destinations| LSOURCE
+    LSOURCE --> LREAD --> LQUEUE --> LTRANSFORM --> LSEND --> LSINK
+    LSEND -->|Retry budget exhausted| DLQ --> LREPLAY --> LREAD
+    LQUEUE -->|Slow destinations pause ingestion| LREAD
+    DADAPTER -.->|Reuses configured live transport adapters| LSINK
+  end
+
+  subgraph STORAGE["11. PERSISTENCE AND BUSINESS CASE VIEW"]
+    JOURNAL[("Main SQLite journal - same host<br/>Events, pipeline revisions, frozen jobs, attempts, leases and rate gates<br/>Workflow definitions, runs, steps, approvals, cases and timeline<br/>Document metadata, purchase orders, local app records and action receipts<br/>Sync definitions, plans, conflicts, decisions and audit chain")]
+    RECEIVER[("Separate receiver.sqlite3<br/>Local delivery effect and receipt committed together")]
+    FILES[("Uploaded originals and generated files<br/>Document bytes live on disk; document metadata lives in SQLite")]
+    CASEVIEW["Business case dashboard<br/>Search order / pallet / incident reference<br/>See source context, workflows, application results, approvals<br/>Partner documents, synchronization decisions and operator notes together"]
+    VALIDCFG -.-> JOURNAL
+    TX --> JOURNAL
+    START -.-> JOURNAL
+    DCLAIM -.-> JOURNAL
+    DRESULT -.-> JOURNAL
+    ADVANCE -.-> JOURNAL
+    REJECT -.-> JOURNAL
+    INBOX -.-> JOURNAL
+    LOCAL -.-> JOURNAL
+    UPLOAD --> FILES
+    UPLOAD -.-> JOURNAL
+    RELEASE -.-> JOURNAL
+    PO -.-> JOURNAL
+    PREVIEW -.-> JOURNAL
+    SYNCDONE -.-> JOURNAL
+    DADAPTER -->|Local SQLite destination| RECEIVER
+    JOURNAL --> CASEVIEW
+    BIZAPI --> CASEVIEW
+    CASEVIEW -->|Follow a workflow or review related work| UI
+  end
+
+  subgraph OPERATIONS["12. OPERATIONS, OBSERVABILITY AND VALIDATION"]
+    OBSERVE["Status, health, worker heartbeats and metrics<br/>Prometheus endpoint; delivery counts and backlog age<br/>Original engine structured logs, charts and reports"]
+    VERIFY["Integrity verification<br/>SQLite checks, payload/configuration checks and local audit hash chain"]
+    LAB["Isolated failure lab<br/>Real process termination; lost acknowledgement; receiver deduplication<br/>Payload corruption and recovery assertions"]
+    RUNMODE["Local run modes<br/>One Docker container or host process with embedded workers<br/>Optional separate workers sharing the same host journal<br/>Persistent output-directory mount"]
+    JOURNAL --> OBSERVE
+    LSEND -.-> OBSERVE
+    JOURNAL --> VERIFY
+    TOOLS --> VERIFY
+    TOOLS --> LAB
+    RUNMODE -.-> UI
+    RUNMODE -.-> DCLAIM
+    RUNMODE -.-> WCLAIM
+    RUNMODE -.-> SYNCSTART
+  end
+
+  classDef external fill:#e9f1fb,stroke:#5c7fa8,color:#203c5a
+  classDef storage fill:#fff1da,stroke:#a58549,color:#60491d
+  classDef wait fill:#f1eafb,stroke:#8d73ad,color:#4e3869
+  classDef decision fill:#fff7dc,stroke:#ad944e,color:#5f4c1f
+  classDef risk fill:#fbe9e6,stroke:#b77768,color:#713e33
+  class APP,FIM,PG,PEOPLE,PARTNER,HTTP,GITHUB,WEBHOOK external
+  class OUTBOX,JOURNAL,RECEIVER,FILES,DLQ storage
+  class INBOX,REQUEST,DOCREVIEW,SYNCREVIEW wait
+  class DEDUP,DRESULT,WHEN,KIND,DECISION,WRESULT,FINISHED,DOCDECIDE,SYNCRESULT decision
+  class DFAIL,ATTENTION,REJECT risk

@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from durable_engine.durable.rules import Condition
+
 
 def canonical(value: Any) -> str:
     return json.dumps(
@@ -97,6 +99,7 @@ class Destination(BaseModel):
     mapping: dict[str, str] = Field(default_factory=dict, max_length=100)
     required_fields: list[str] = Field(default_factory=list, max_length=100)
     event_types: list[str] = Field(default_factory=list, max_length=100)
+    when: Condition | None = None
     # Repeatable fault simulation: fail the first N attempts of EACH delivery.
     fail_first: int = Field(default=0, ge=0, le=20)
     mock_latency_ms: int = Field(default=10, ge=0, le=5000)

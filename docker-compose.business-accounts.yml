@@ -1,0 +1,8 @@
+# Optional overlay: copy .env.business.example to .env.business first.
+services:
+  dashboard:
+    env_file:
+      - .env.business
+    environment:
+      DURABLE_ENGINE_TOKEN: "${DURABLE_ENGINE_TOKEN:?Export the admin token before starting the account-enabled workspace}"
+      DURABLE_ENGINE_ACCOUNTS: '[{"id":"operations-manager","name":"Operations manager","role":"manager","token_env":"MANAGER_ACCESS_TOKEN"},{"id":"supplier-a-user","name":"Supplier A","role":"partner","partner_id":"supplier-a","token_env":"SUPPLIER_A_ACCESS_TOKEN"}]'

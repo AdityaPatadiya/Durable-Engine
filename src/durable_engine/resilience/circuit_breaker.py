@@ -96,15 +96,17 @@ class CircuitBreaker:
                 self._state = CircuitState.OPEN
                 self._last_failure_time = time.monotonic()
                 logger.warning("circuit_reopened", sink=self._sink_name)
-            elif self._state == CircuitState.CLOSED:
-                if self._failure_count >= self._failure_threshold:
-                    self._state = CircuitState.OPEN
-                    self._last_failure_time = time.monotonic()
-                    logger.warning(
-                        "circuit_opened",
-                        sink=self._sink_name,
-                        failures=self._failure_count,
-                    )
+            elif (
+                self._state == CircuitState.CLOSED
+                and self._failure_count >= self._failure_threshold
+            ):
+                self._state = CircuitState.OPEN
+                self._last_failure_time = time.monotonic()
+                logger.warning(
+                    "circuit_opened",
+                    sink=self._sink_name,
+                    failures=self._failure_count,
+                )
 
     async def reset(self) -> None:
         """Reset the circuit breaker to closed state."""

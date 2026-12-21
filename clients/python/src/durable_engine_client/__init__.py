@@ -53,12 +53,73 @@ class Client:
         ):
             raise ValueError("Expected an HTTP(S) base URL without credentials, query or fragment")
         self.endpoint = url.rstrip("/") + "/v1/pipelines/" + quote(pipeline, safe="") + "/events"
+        self.business_url = url.rstrip("/") + "/v1/business"
         self.token = token
         self.signing_secret = signing_secret
         if not 0 < timeout <= 120:
             raise ValueError("Client timeout must be between 0 and 120 seconds")
         self.timeout = timeout
         self.opener = build_opener(ProxyHandler({}), _NoRedirects())
+
+    def _business(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        data = encode(body) if body is not None else None
+        if data and len(data) > 1024 * 1024:
+            raise DeliveryError("Workflow request exceeds 1 MiB", retryable=False)
+        try:
+            with self.opener.open(
+                Request(
+                    self.business_url + path,
+                    data=data,
+                    headers=headers,
+                    method="POST" if body is not None else "GET",
+                ),
+                timeout=self.timeout,
+            ) as response:
+                raw = response.read(2 * 1024 * 1024 + 1)
+                if len(raw) > 2 * 1024 * 1024:
+                    raise DeliveryError("Business response exceeds 2 MiB", retryable=False)
+                result = json.loads(raw)
+                if not isinstance(result, dict):
+                    raise DeliveryError("Expected a business API object response")
+                return cast(dict[str, Any], result)
+        except HTTPError as exc:
+            raise DeliveryError(
+                f"Business API returned HTTP {exc.code}", exc.code in {408, 429} or exc.code >= 500
+            ) from exc
+        except (URLError, TimeoutError, ConnectionError, ValueError) as exc:
+            raise DeliveryError(f"Business response unavailable ({type(exc).__name__})") from exc
+
+    def start_workflow(
+        self,
+        workflow_id: str,
+        data: dict[str, Any],
+        *,
+        request_key: str,
+        case_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Start a saved workflow; reuse request_key when retrying the same input."""
+        if not isinstance(data, dict) or not 1 <= len(request_key) <= 200:
+            raise ValueError("Workflow input and a stable request key are required")
+        body: dict[str, Any] = {
+            "workflow_id": workflow_id,
+            "input": data,
+            "request_key": request_key,
+        }
+        if case_id:
+            body["case_id"] = case_id
+        return self._business("/runs", body)
+
+    def workflow_run(self, run_id: str) -> dict[str, Any]:
+        return self._business("/runs/" + quote(run_id, safe=""))
+
+    def business_case(self, case_id: str) -> dict[str, Any]:
+        return self._business("/cases/" + quote(case_id, safe=""))
+
+    def add_case_note(self, case_id: str, text: str) -> dict[str, Any]:
+        return self._business("/cases/" + quote(case_id, safe="") + "/notes", {"text": text})
 
     def send_event(self, event: dict[str, Any]) -> dict[str, Any]:
         body = encode(event)

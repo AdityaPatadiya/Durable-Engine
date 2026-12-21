@@ -39,3 +39,19 @@ Further additions should be driven by a tested invariant: durable source offsets
 receiver dedup retention, bounded backlog, recovery after side effects, or operator
 explanation. Adding transports without specifying those boundaries would enlarge
 the surface area without establishing stronger correctness.
+
+
+## Business workspace additions (2026-12-03)
+
+| Primary source | Decision implemented |
+|---|---|
+| [JSON Schema object validation](https://json-schema.org/understanding-json-schema/reference/object) | Validate workflow inputs and approval corrections against the run's saved schema; reject invalid schemas during configuration. |
+| [pypdf text extraction](https://pypdf.readthedocs.io/en/stable/user/extract-text.html) | Distinguish PDF text from scans; extract in a resource-bounded process; use optional local OCR and retain manual review. |
+| [Tesseract command-line usage](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html) | Use local image OCR in Docker; a missing tool or failed extraction produces reviewable missing fields. |
+| [GitHub REST issue creation](https://docs.github.com/en/rest/issues/issues#create-an-issue) | Map investigation title/body to the issue endpoint and normalize its returned issue number/URL. No assumed receiver deduplication. |
+| [HTTP conditional requests, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match) | Define an explicit version-checking records adapter for synchronization; reject concurrent edits instead of overwriting them blindly. |
+
+These sources establish protocol and extraction behavior, not uniqueness or a
+claim of production readiness. Local examples, external HTTP contracts and the
+limits of field-owner synchronization are documented separately in
+[the business workspace guide](BUSINESS_WORKSPACE.md).

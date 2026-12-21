@@ -1,6 +1,6 @@
 # Durable Engine
 
-**An attachable event delivery and recovery platform.**
+**An attachable business automation and event delivery platform.**
 
 Publish an event from your application, deliver it to several services, and keep
 a durable record of each destination's outcome. When a service fails or a worker
@@ -8,7 +8,11 @@ crashes, recover the unfinished delivery without rerunning the entire batch.
 When an outcome cannot be established, the engine keeps that uncertainty visible
 instead of silently assuming a request never happened.
 
-![Persistent delivery ledger](docs/images/delivery-ledger.png)
+Build conditional workflows, connect application actions, collect approvals,
+review partner invoices and synchronize selected application data. Follow each
+order, shipment or incident in one business case.
+
+![Visual workflow builder](docs/images/workflow-builder.png)
 
 The project now has a persistent acceptance journal, independent destination jobs,
 immutable replay, worker leases and fencing, receipt reconciliation, per-entity
@@ -31,10 +35,22 @@ python3.12 -m venv .venv
 .venv/bin/durable-engine serve
 ```
 
-Open **http://127.0.0.1:8088**. Publish an event in **Delivery ledger**, edit a
-pipeline in **Connections**, and run **Failure lab**. The seeded `local-demo`
-pipeline writes to a real local SQLite receiver and exercises a separate mock
-retry destination. Each destination is labeled with its actual kind.
+Open **http://127.0.0.1:8088**. Start in **Templates** to install an order
+fulfillment flow, shipment-change approval, IntelliFIM investigation ticket,
+supplier-invoice exchange or two-way stock synchronization. Edit connected blocks
+in **Workflows**, review the **Approval inbox**, and track each order/incident in
+**Business cases**. Suppliers upload through **[the partner portal](http://127.0.0.1:8088/partner)**.
+
+The SQLite template library includes five starters. To reuse a saved workflow,
+open **Templates → Save workflow as template**. Order and invoice forms can
+use your saved products and purchase orders. Set `DURABLE_ENGINE_EXAMPLES=0`
+before initializing a new workspace to skip fictional business records.
+
+The **[business workspace guide](docs/BUSINESS_WORKSPACE.md)** includes all eight
+features, examples, external API contracts, account roles and a complete invoice
+walkthrough. Existing **Delivery ledger**, **Connections**, **Failure lab** and the
+file fan-out demo remain available. Local example applications persist records;
+configure HTTP connectors to call external applications.
 
 Choose either a host process or Docker on port 8088:
 
@@ -200,7 +216,8 @@ or sign with the ingress secret.
 
 ```text
 src/durable_engine/
-  durable/             acceptance journal, contracts, workers, adapters, API, CLI, lab
+  business/            workflow DAGs, approvals, cases, invoice exchange, app connectors, sync
+  durable/             acceptance journal, routing rules, workers, adapters, API, CLI, lab
   dashboard/           aiohttp server + native HTML/CSS/JavaScript dashboard
   ingestion/           original source readers and Record contract
   transformation/      original JSON, Protobuf, XML, Avro and CQL-map serializers

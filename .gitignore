@@ -15,3 +15,7 @@ log.txt
 Future_Scope.txt
 debug_info.md
 Project_Informations.txt
+
+# Local business workspace previews, extracted documents and browser evidence
+/output/business-*
+/.env.business

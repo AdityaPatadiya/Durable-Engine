@@ -32,6 +32,12 @@ async def platform_errors(request: web.Request, handler: Handler) -> web.StreamR
         return web.json_response({"error": str(exc)}, status=503, headers={"Retry-After": "5"})
     except ConflictError as exc:
         return web.json_response({"error": str(exc)}, status=409)
+    except PermissionError as exc:
+        return web.json_response({"error": str(exc)}, status=403)
+    except web.HTTPException as exc:
+        if request.path.startswith("/v1/"):
+            return web.json_response({"error": exc.text}, status=exc.status)
+        raise
     except KeyError as exc:
         if request.path.startswith("/v1/"):
             return web.json_response({"error": str(exc.args[0])}, status=404)
@@ -43,7 +49,10 @@ async def platform_errors(request: web.Request, handler: Handler) -> web.StreamR
 
 
 def install(app: web.Application, directory: Path, run_worker: bool = True) -> None:
+    from durable_engine.business.security import ACTOR_KEY, Access
+
     token = os.environ.get("DURABLE_ENGINE_TOKEN", "")
+    access = Access(token)
     ingress_secret = os.environ.get("DURABLE_ENGINE_INGRESS_SECRET", "")
     journal = Journal(directory)
     app[JOURNAL_KEY] = journal
@@ -56,10 +65,15 @@ def install(app: web.Application, directory: Path, run_worker: bool = True) -> N
     async def security(request: web.Request, handler: Handler) -> web.StreamResponse:
         if request.path.startswith(("/v1/", "/api/")):
             # Public readiness exposes no event contents; UI assets remain accessible.
-            if request.path != "/v1/health" and token:
-                supplied = request.headers.get("Authorization", "")
-                if not hmac.compare_digest(supplied, "Bearer " + token):
+            if request.path != "/v1/health":
+                identity = access.authenticate(request.headers.get("Authorization", ""))
+                if identity is None:
                     return web.json_response({"error": "A bearer token is required"}, status=401)
+                request[ACTOR_KEY] = identity
+                if not access.allowed(identity, request.path, request.method):
+                    return web.json_response(
+                        {"error": "This account cannot perform that operation"}, status=403
+                    )
             if request.method not in {"GET", "HEAD", "OPTIONS"}:
                 origin = request.headers.get("Origin")
                 if origin and origin != f"{request.scheme}://{request.host}":
@@ -141,6 +155,10 @@ def install(app: web.Application, directory: Path, run_worker: bool = True) -> N
         try:
             summary = await asyncio.to_thread(journal.summary)
             healthy = bool(summary["workers"]) and not (worker and worker.error)
+            from durable_engine.business.api import BUSINESS_RUNNER_KEY
+
+            business_worker = app.get(BUSINESS_RUNNER_KEY)
+            healthy = healthy and not (business_worker and business_worker.error)
             return web.json_response(
                 {
                     "status": "ready" if healthy else "no_active_worker",
@@ -299,5 +317,8 @@ def install(app: web.Application, directory: Path, run_worker: bool = True) -> N
     app.router.add_get("/v1/metrics", metrics)
     app.router.add_get("/v1/capabilities", capabilities)
     app.router.add_get("/v1/openapi.json", openapi)
+    from durable_engine.business.api import install as install_business
+
+    install_business(app, journal, run_worker)
     app.on_startup.append(startup)
     app.on_cleanup.append(cleanup)

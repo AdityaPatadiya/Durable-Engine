@@ -60,13 +60,43 @@ def worker(
     journal = Journal(data_dir)
 
     async def run() -> None:
+        from durable_engine.business.runner import BusinessRunner
+        from durable_engine.business.store import BusinessStore
+
         delivery_worker = Worker(journal, concurrency, fault_after_send=lab_crash_after_send)
+        business_worker = BusinessRunner(BusinessStore(journal))
+        business_task = asyncio.create_task(business_worker.run())
+
+        def stop() -> None:
+            delivery_worker.stop()
+            business_worker.stop()
+
         for sig in (signal.SIGINT, signal.SIGTERM):
-            asyncio.get_running_loop().add_signal_handler(sig, delivery_worker.stop)
-        if drain:
-            click.echo(json.dumps(await delivery_worker.drain(timeout), indent=2))
-        else:
-            await delivery_worker.run()
+            asyncio.get_running_loop().add_signal_handler(sig, stop)
+        try:
+            if drain:
+                async with asyncio.timeout(timeout):
+                    result = await delivery_worker.drain(timeout)
+                    while True:
+                        if business_task.done():
+                            await business_task
+                        with journal.lock:
+                            pending = journal.db.execute(
+                                "SELECT COUNT(*) FROM workflow_runs WHERE state='running'"
+                            ).fetchone()[0]
+                            pending += journal.db.execute(
+                                "SELECT COUNT(*) FROM sync_runs "
+                                "WHERE state IN ('queued','running','applying')"
+                            ).fetchone()[0]
+                        if not pending:
+                            break
+                        await asyncio.sleep(0.1)
+                    click.echo(json.dumps(result, indent=2))
+            else:
+                await asyncio.gather(delivery_worker.run(), business_task)
+        finally:
+            stop()
+            await asyncio.gather(business_task, return_exceptions=True)
 
     try:
         asyncio.run(run())

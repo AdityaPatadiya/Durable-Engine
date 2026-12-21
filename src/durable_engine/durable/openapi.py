@@ -154,6 +154,9 @@ def definition(authenticated: bool = False) -> dict[str, Any]:
         "Start isolated local process-crash and network-failure experiments",
         responses={"202": "Experiment started", "409": "An experiment is already running"},
     )
+    from durable_engine.business.openapi import extend
+
+    extend(paths, schemas)
     return {
         "openapi": "3.1.0",
         "info": {"title": "Durable Engine integration API", "version": "1.0.0"},

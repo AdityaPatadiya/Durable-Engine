@@ -367,7 +367,13 @@ async def api_errors(
             return web.json_response(
                 {"error": "Cross-origin requests are not allowed."}, status=403
             )
-        if request.content_type != "application/json":
+        multipart_upload = request.path in {
+            "/v1/business/documents/upload",
+            "/v1/business/portal/upload",
+        }
+        if request.content_type != "application/json" and not (
+            multipart_upload and request.content_type == "multipart/form-data"
+        ):
             return web.json_response({"error": "Use application/json."}, status=415)
     try:
         return await handler(request)
@@ -387,12 +393,17 @@ async def api_errors(
 
 def create_app(data_dir: Path | None = None, *, durable_worker: bool = True) -> web.Application:
     dashboard = Dashboard(data_dir or Path("output/dashboard"))
-    app = web.Application(client_max_size=4 * 1024 * 1024, middlewares=[api_errors])
+    app = web.Application(client_max_size=12 * 1024 * 1024, middlewares=[api_errors])
     app[DASHBOARD_KEY] = dashboard
 
     async def index(request: web.Request) -> web.FileResponse:
         return web.FileResponse(
             PACKAGE_DIR / "static" / "index.html", headers={"Cache-Control": "no-cache"}
+        )
+
+    async def partner_index(request: web.Request) -> web.FileResponse:
+        return web.FileResponse(
+            PACKAGE_DIR / "static" / "partner.html", headers={"Cache-Control": "no-cache"}
         )
 
     async def status(request: web.Request) -> web.Response:
@@ -445,6 +456,7 @@ def create_app(data_dir: Path | None = None, *, durable_worker: bool = True) -> 
         await dashboard.close()
 
     app.router.add_get("/", index)
+    app.router.add_get("/partner", partner_index)
     app.router.add_get("/api/status", status)
     app.router.add_post("/api/runs", start_run)
     app.router.add_post("/api/stop", stop_run)

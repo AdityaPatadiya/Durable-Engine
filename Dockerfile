@@ -17,7 +17,7 @@ FROM python:3.11-slim
 WORKDIR /app
 # core dependencies for the runtime `.so` files to exist on the system.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libxml2 libxslt1.1 && \
+    libxml2 libxslt1.1 tesseract-ocr poppler-utils && \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages

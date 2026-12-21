@@ -1,0 +1,533 @@
+[
+  {
+    "kind": "workflow",
+    "definition": {
+      "id": "order-fulfillment",
+      "name": "Order approval and fulfillment",
+      "category": "orders",
+      "description": "Approve orders above ₹50,000, check inventory, reserve stock, create a shipment and record a customer notification.",
+      "case_key": "{{input.order_id}}",
+      "case_title": "Order {{input.order_id}}",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "order_id",
+          "sku",
+          "quantity",
+          "amount",
+          "customer",
+          "address"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sku": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "customer": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          }
+        }
+      },
+      "sample_input": {
+        "order_id": "SO-AMD-26418",
+        "sku": "BC-2D-4500",
+        "quantity": 2,
+        "amount": 57800,
+        "customer": "receiving@westline.example",
+        "address": "Westline Distribution, Dock 4, Sanand GIDC, Ahmedabad 382110"
+      },
+      "trigger": {
+        "pipeline": "local-demo",
+        "event_types": [
+          "order.created"
+        ]
+      },
+      "steps": [
+        {
+          "id": "high-value",
+          "name": "Order above ₹50,000?",
+          "kind": "condition",
+          "condition": {
+            "path": "input.amount",
+            "op": "gt",
+            "value": 50000
+          },
+          "position": {
+            "x": 40,
+            "y": 60
+          }
+        },
+        {
+          "id": "manager",
+          "name": "Manager approval",
+          "kind": "approval",
+          "depends_on": [
+            "high-value"
+          ],
+          "when": {
+            "path": "steps.high-value.matched",
+            "op": "eq",
+            "value": true
+          },
+          "title": "Approve order {{input.order_id}} for ₹{{input.amount}}",
+          "editable_fields": [
+            {
+              "path": "amount",
+              "label": "Approved order amount",
+              "type": "number",
+              "required": true
+            },
+            {
+              "path": "address",
+              "label": "Delivery address",
+              "required": true
+            }
+          ],
+          "position": {
+            "x": 340,
+            "y": 40
+          }
+        },
+        {
+          "id": "stock",
+          "name": "Check stock",
+          "kind": "action",
+          "connection": "local-warehouse",
+          "operation": "stock.check",
+          "depends_on": [
+            "manager"
+          ],
+          "inputs": {
+            "sku": "{{input.sku}}",
+            "quantity": "{{input.quantity}}"
+          },
+          "position": {
+            "x": 640,
+            "y": 60
+          }
+        },
+        {
+          "id": "available",
+          "name": "Stock available?",
+          "kind": "condition",
+          "depends_on": [
+            "stock"
+          ],
+          "condition": {
+            "path": "steps.stock.available",
+            "op": "eq",
+            "value": true
+          },
+          "position": {
+            "x": 940,
+            "y": 60
+          }
+        },
+        {
+          "id": "reserve",
+          "name": "Reserve inventory",
+          "kind": "action",
+          "depends_on": [
+            "available"
+          ],
+          "when": {
+            "path": "steps.available.matched",
+            "op": "eq",
+            "value": true
+          },
+          "connection": "local-warehouse",
+          "operation": "stock.reserve",
+          "inputs": {
+            "sku": "{{input.sku}}",
+            "quantity": "{{input.quantity}}",
+            "order_id": "{{input.order_id}}"
+          },
+          "position": {
+            "x": 640,
+            "y": 230
+          }
+        },
+        {
+          "id": "ship",
+          "name": "Create shipment",
+          "kind": "action",
+          "depends_on": [
+            "reserve"
+          ],
+          "when": {
+            "path": "steps.available.matched",
+            "op": "eq",
+            "value": true
+          },
+          "connection": "local-logistics",
+          "operation": "shipment.create",
+          "inputs": {
+            "order_id": "{{input.order_id}}",
+            "reservation_id": "{{steps.reserve.reservation_id}}",
+            "address": "{{input.address}}"
+          },
+          "position": {
+            "x": 340,
+            "y": 230
+          }
+        },
+        {
+          "id": "notify",
+          "name": "Notify customer",
+          "kind": "action",
+          "depends_on": [
+            "ship"
+          ],
+          "when": {
+            "path": "steps.available.matched",
+            "op": "eq",
+            "value": true
+          },
+          "connection": "local-notifications",
+          "operation": "notification.send",
+          "inputs": {
+            "recipient": "{{input.customer}}",
+            "message": "Order {{input.order_id}} is assigned to shipment {{steps.ship.shipment_id}}."
+          },
+          "position": {
+            "x": 40,
+            "y": 230
+          }
+        },
+        {
+          "id": "exception",
+          "name": "Open out-of-stock ticket",
+          "kind": "action",
+          "depends_on": [
+            "available"
+          ],
+          "when": {
+            "path": "steps.available.matched",
+            "op": "eq",
+            "value": false
+          },
+          "connection": "local-ticketing",
+          "operation": "ticket.create",
+          "inputs": {
+            "title": "Inventory needed for {{input.order_id}}",
+            "description": "Requested {{input.quantity}} of {{input.sku}}",
+            "severity": "medium"
+          },
+          "position": {
+            "x": 940,
+            "y": 230
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "workflow",
+    "definition": {
+      "id": "shipment-change",
+      "name": "Shipment change approval",
+      "category": "shipment",
+      "description": "Turn a supply-chain warning into a reviewable logistics instruction.",
+      "case_key": "{{input.pallet_id}}",
+      "case_title": "Shipment {{input.pallet_id}}",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "pallet_id"
+        ],
+        "properties": {
+          "pallet_id": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "partner_id": {
+            "type": "string"
+          }
+        }
+      },
+      "sample_input": {
+        "pallet_id": "PLT-VAD-08371",
+        "destination": "Vadodara cold store, receiving bay 3",
+        "reason": "Temperature reached 9.4 C for 18 minutes during transit. Inspect before unloading.",
+        "partner_id": "satva-logistics"
+      },
+      "trigger": {
+        "pipeline": "provenanceguard",
+        "event_types": [
+          "provenanceguard.alert.*"
+        ]
+      },
+      "steps": [
+        {
+          "id": "review",
+          "name": "Coordinator reviews destination",
+          "kind": "approval",
+          "title": "Review action for {{input.pallet_id}}",
+          "editable_fields": [
+            {
+              "path": "destination",
+              "label": "Approved destination",
+              "required": true
+            },
+            {
+              "path": "reason",
+              "label": "Decision reason",
+              "required": true
+            }
+          ],
+          "position": {
+            "x": 40,
+            "y": 90
+          }
+        },
+        {
+          "id": "instruction",
+          "name": "Send approved instruction",
+          "kind": "action",
+          "depends_on": [
+            "review"
+          ],
+          "connection": "local-logistics",
+          "operation": "shipment.change",
+          "inputs": {
+            "pallet_id": "{{input.pallet_id}}",
+            "destination": "{{input.destination}}",
+            "reason": "{{input.reason}}"
+          },
+          "position": {
+            "x": 360,
+            "y": 90
+          }
+        },
+        {
+          "id": "record",
+          "name": "Notify logistics team",
+          "kind": "action",
+          "depends_on": [
+            "instruction"
+          ],
+          "connection": "local-notifications",
+          "operation": "notification.send",
+          "inputs": {
+            "recipient": "logistics@example.test",
+            "message": "Instruction {{steps.instruction.instruction_id}} approved for {{input.pallet_id}}"
+          },
+          "position": {
+            "x": 680,
+            "y": 90
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "workflow",
+    "definition": {
+      "id": "security-investigation",
+      "name": "IntelliFIM investigation ticket",
+      "category": "security",
+      "description": "Group a canonical IntelliFIM event and its investigation ticket into one business case.",
+      "case_key": "{{input.event_id}}",
+      "case_title": "Investigate {{input.host_id}}",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "event_id",
+          "host_id"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "host_id": {
+            "type": "string"
+          },
+          "event_type": {
+            "type": "string"
+          }
+        }
+      },
+      "sample_input": {
+        "event_id": "FIM-AMD-082917",
+        "host_id": "wms-api-amd-03",
+        "event_type": "file.modified"
+      },
+      "trigger": {
+        "pipeline": "intellifim",
+        "event_types": [
+          "intellifim.events.normalized"
+        ]
+      },
+      "steps": [
+        {
+          "id": "ticket",
+          "name": "Create investigation ticket",
+          "kind": "action",
+          "connection": "local-ticketing",
+          "operation": "ticket.create",
+          "inputs": {
+            "title": "Investigate security event on {{input.host_id}}",
+            "description": "Canonical event {{input.event_id}} requires investigation.",
+            "severity": "high"
+          },
+          "position": {
+            "x": 40,
+            "y": 80
+          }
+        },
+        {
+          "id": "triage",
+          "name": "Analyst acknowledges investigation",
+          "kind": "approval",
+          "reviewer_role": "manager",
+          "depends_on": [
+            "ticket"
+          ],
+          "title": "Review ticket {{steps.ticket.ticket_id}} for {{input.host_id}}",
+          "position": {
+            "x": 360,
+            "y": 80
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "workflow",
+    "definition": {
+      "id": "supplier-invoice",
+      "name": "Supplier invoice exchange",
+      "category": "invoice",
+      "description": "Request an invoice, extract its fields, match a purchase order, obtain review and forward it to accounts.",
+      "case_key": "{{input.reference}}",
+      "case_title": "Invoice request {{input.reference}}",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "reference",
+          "partner_id",
+          "po_number"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "po_number": {
+            "type": "string"
+          }
+        }
+      },
+      "sample_input": {
+        "reference": "AP-26-08417",
+        "partner_id": "supplier-a",
+        "po_number": "PO-AMD-260841"
+      },
+      "steps": [
+        {
+          "id": "invoice",
+          "name": "Partner uploads invoice for review",
+          "kind": "document",
+          "title": "Upload invoice for {{input.po_number}}",
+          "position": {
+            "x": 40,
+            "y": 90
+          }
+        },
+        {
+          "id": "accounts",
+          "name": "Register reviewed invoice",
+          "kind": "action",
+          "depends_on": [
+            "invoice"
+          ],
+          "connection": "local-accounts",
+          "operation": "invoice.register",
+          "inputs": {
+            "document_id": "{{steps.invoice.document_id}}",
+            "invoice_number": "{{steps.invoice.invoice_number}}",
+            "po_number": "{{steps.invoice.po_number}}",
+            "amount": "{{steps.invoice.total}}"
+          },
+          "position": {
+            "x": 360,
+            "y": 90
+          }
+        },
+        {
+          "id": "notify",
+          "name": "Notify supplier",
+          "kind": "action",
+          "depends_on": [
+            "accounts"
+          ],
+          "connection": "local-notifications",
+          "operation": "notification.send",
+          "inputs": {
+            "recipient": "{{input.partner_id}}",
+            "message": "Invoice {{steps.accounts.invoice_number}} registered as {{steps.accounts.invoice_id}}."
+          },
+          "position": {
+            "x": 680,
+            "y": 90
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "Two-way stock and catalog sync",
+    "description": "Warehouse owns quantities, storefront owns prices; review product-name differences.",
+    "kind": "sync",
+    "definition": {
+      "id": "warehouse-storefront",
+      "name": "Warehouse and storefront synchronization",
+      "left_connection": "local-warehouse",
+      "right_connection": "local-storefront",
+      "left_collection": "inventory",
+      "right_collection": "products",
+      "left_key": "sku",
+      "right_key": "sku",
+      "fields": [
+        {
+          "left": "quantity",
+          "right": "stock",
+          "owner": "left"
+        },
+        {
+          "left": "price",
+          "right": "price",
+          "owner": "right"
+        },
+        {
+          "left": "name",
+          "right": "name",
+          "owner": "manual"
+        }
+      ],
+      "interval_seconds": 0,
+      "enabled": true
+    }
+  }
+]

@@ -8,15 +8,24 @@
   <title>Overview · Durable Engine</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/styles.css">
+  <link rel="stylesheet" href="/assets/business.css">
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Main navigation">
-      <a class="brand" href="#overview" aria-label="Durable Engine home"><span class="brand-symbol">d<span>·</span></span><span>durable<span class="brand-engine">ENGINE</span></span></a>
+      <a class="brand" href="#workflows" aria-label="Durable Engine home"><span class="brand-symbol">d<span>·</span></span><span>durable<span class="brand-engine">ENGINE</span></span></a>
       <button class="workspace" id="workspace-button"><span class="workspace-avatar">D</span><span>Local workspace<small>Personal workspace</small></span><i data-icon="chevrons"></i></button>
       <div class="nav-label">WORKSPACE</div>
       <nav>
+        <a href="#workflows" class="nav-link" data-page="workflows"><i data-icon="branch"></i>Workflows</a>
+        <a href="#approvals" class="nav-link" data-page="approvals"><i data-icon="check-circle"></i>Approval inbox<span class="nav-count" id="business-approval-count">0</span></a>
+        <a href="#cases" class="nav-link" data-page="cases"><i data-icon="layers"></i>Business cases</a>
+        <a href="#documents" class="nav-link" data-page="documents"><i data-icon="file"></i>Partner documents</a>
+        <a href="#applications" class="nav-link" data-page="applications"><i data-icon="globe"></i>Applications</a>
+        <a href="#synchronization" class="nav-link" data-page="synchronization"><i data-icon="activity"></i>Two-way sync</a>
+        <a href="#templates" class="nav-link" data-page="templates"><i data-icon="sparkles"></i>Templates</a>
+        <div class="nav-label demo-nav-label">DELIVERY TOOLS</div>
         <a href="#ledger" class="nav-link" data-page="ledger"><i data-icon="database"></i>Delivery ledger</a>
         <a href="#connections" class="nav-link" data-page="connections"><i data-icon="branch"></i>Connections</a>
         <a href="#lab" class="nav-link" data-page="lab"><i data-icon="flask"></i>Failure lab</a>
@@ -40,6 +49,13 @@
       <main id="main-content">
         <div class="page-heading"><div><div class="eyebrow">YOUR DATA, IN MOTION</div><h1 id="page-title">Overview</h1><p id="page-description">One source. Every destination. A little more visibility.</p></div><div class="heading-actions"><button class="button button-secondary" id="export-button"><i data-icon="download"></i>Export report</button><button class="button button-primary" id="new-run-button"><i data-icon="plus"></i>New pipeline run</button></div></div>
 
+        <section id="page-workflows" class="page-section" hidden></section>
+        <section id="page-approvals" class="page-section" hidden></section>
+        <section id="page-cases" class="page-section" hidden></section>
+        <section id="page-documents" class="page-section" hidden></section>
+        <section id="page-applications" class="page-section" hidden></section>
+        <section id="page-synchronization" class="page-section" hidden></section>
+        <section id="page-templates" class="page-section" hidden></section>
         <section id="page-ledger" class="page-section" hidden></section>
         <section id="page-connections" class="page-section" hidden></section>
         <section id="page-lab" class="page-section" hidden></section>

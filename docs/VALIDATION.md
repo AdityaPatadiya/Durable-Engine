@@ -100,3 +100,30 @@ There is no multi-host consensus, independent audit anchoring, disaster-recovery
 certification, completed-data retention policy, exported tracing spans or hosted
 multi-tenant security model. Those require additional engineering and measured
 validation; the project does not infer them from its local crash tests.
+
+
+## Business workspace — 2026-12-03
+
+The complete default suite now reports **146 passed, 4 optional live-service tests
+skipped**, including **23 business workspace tests**. Ruff, formatting and strict
+Mypy checks pass (Python 3.12 type target, 79 source files).
+
+The native browser walkthrough passes visual builder creation/save, edited manager
+approval, dependent fulfillment, case search/notes, partner PDF upload, PO validation
+and review, two-way sync preview/apply/manual resolution, guided HTTP action setup,
+and a mobile overflow check. The existing delivery-tool browser walkthrough also
+passes publishing, inspection, pipeline revisions, failure experiments, manual
+reconciliation, the original file demo and mobile layout.
+
+An isolated workspace inside the final Python 3.11 Docker image completes an order
+workflow and an invoice workflow using an image-only PDF: local OCR extracts the
+invoice fields, PO matching succeeds, and a human review releases accounts
+registration. No live vendor account is used. The running app reports ready,
+its integrity check passes, and dashboard asset hashes match the working tree.
+Both wheels build; the engine wheel's business modules and UI match source bytes.
+
+See [machine-readable results](business-validation-report.json), the runnable
+[browser journey](../scripts/validate_business.cjs), and the
+[business setup guide](BUSINESS_WORKSPACE.md). Generated browser evidence remains
+in ignored `output/business-browser/`; the production-style local dashboard stays
+on port 8088. No changes from this round have been committed or pushed.

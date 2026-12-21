@@ -224,7 +224,13 @@ class Journal:
             if not pipeline.enabled:
                 raise ConflictError("Pipeline is paused for new events")
             destinations = [
-                d for d in pipeline.destinations if not d.event_types or event.type in d.event_types
+                d
+                for d in pipeline.destinations
+                if (not d.event_types or event.type in d.event_types)
+                and (
+                    d.when is None
+                    or d.when.matches({"data": event.data, "event": event.model_dump(mode="json")})
+                )
             ]
             pending = db.execute(
                 "SELECT COUNT(*) FROM deliveries WHERE state IN "
@@ -298,6 +304,9 @@ class Journal:
             )
             if checkpoint:
                 self._checkpoint(db, checkpoint, now)
+            from durable_engine.business.store import enqueue_triggers
+
+            enqueue_triggers(db, pipeline_id, seq, event.model_dump(mode="json", exclude_none=True))
             return self._acceptance(db, seq, False)
 
     @staticmethod
@@ -708,7 +717,11 @@ class Journal:
                 expected_config = configs.get((row["pipeline"], row["revision"]), {}).get(
                     row["destination"]
                 )
-                if expected_config is None or canonical(expected_config) != row["config"]:
+                if expected_config is None or canonical(
+                    Destination.model_validate(expected_config).model_dump(mode="json")
+                ) != canonical(
+                    Destination.model_validate_json(row["config"]).model_dump(mode="json")
+                ):
                     errors.append(f"Delivery configuration mismatch: {row['id']}")
             if seen != set(accepted):
                 errors.append("Accepted delivery identities do not match stored deliveries")

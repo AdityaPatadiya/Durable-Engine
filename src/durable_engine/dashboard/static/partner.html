@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Partner documents · Durable Engine</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/assets/styles.css" />
+    <link rel="stylesheet" href="/assets/business.css" />
+  </head>
+  <body>
+    <div class="partner-shell">
+      <header class="partner-header">
+        <a class="brand" href="/partner"
+          ><span class="brand-symbol">d<span>e</span></span
+          ><span
+            >durable<span class="brand-engine">PARTNER PORTAL</span></span
+          ></a
+        >
+        <div>
+          <span id="partner-identity"></span>
+          <button id="partner-sign-out" class="button button-secondary" hidden>
+            Change account
+          </button>
+        </div>
+      </header>
+      <div id="partner-content">
+        <p>Connecting to your document workspace…</p>
+      </div>
+      <p id="partner-error" role="alert" class="form-error" hidden></p>
+    </div>
+    <script type="module" src="/assets/partner.js"></script>
+  </body>
+</html>

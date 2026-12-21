@@ -1,4 +1,5 @@
 import { initPlatform } from './platform.js';
+import { initBusiness } from './business.js';
 
 const paths = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -51,6 +52,13 @@ const defaultDestinations = [
   { id: 'wide_column_db', name: 'Wide-column database', format: 'avro', rate: 1000 },
 ];
 const pageMeta = {
+  workflows: ['Workflows', 'Connect decisions, people and application actions into one business process.'],
+  approvals: ['Approval inbox', 'Review a proposal, make corrections and record a business decision.'],
+  cases: ['Business cases', 'Follow an order, shipment or incident across applications and people.'],
+  documents: ['Partner documents', 'Receive invoices, match purchase orders and release reviewed information.'],
+  applications: ['Applications', 'Choose a connector and attach the services your workflows use.'],
+  synchronization: ['Two-way synchronization', 'Choose who owns each field, preview changes and review differences.'],
+  templates: ['Templates', 'Start with a working business flow and adapt it in the visual builder.'],
   ledger: ['Delivery ledger', 'Persist every event. Follow each destination. Recover with evidence.'],
   connections: ['Connections', 'Attach your software with an API, a client outbox, or an independent Kafka subscriber.'],
   lab: ['Failure lab', 'Run real crash and lost-response experiments in isolated local storage.'],
@@ -85,7 +93,7 @@ function toast(message) {
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(sessionStorage.getItem('durable-token') ? { Authorization: `Bearer ${sessionStorage.getItem('durable-token')}` } : {}), ...options.headers },
+    headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(sessionStorage.getItem('durable-token') ? { Authorization: `Bearer ${sessionStorage.getItem('durable-token')}` } : {}), ...options.headers },
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
@@ -272,6 +280,7 @@ function render() {
 }
 
 async function refresh() {
+  if (window.businessRole && window.businessRole !== 'admin') return;
   try {
     const result = await api('/api/status');
     Object.assign(state, { connected: true, current: result.current, history: result.history, destinations: result.destinations });
@@ -290,7 +299,7 @@ async function refresh() {
 
 function navigate() {
   const page = location.hash.slice(1);
-  state.page = Object.hasOwn(pageMeta, page) ? page : 'ledger';
+  state.page = Object.hasOwn(pageMeta, page) ? page : 'workflows';
   const [title, description] = pageMeta[state.page];
   $('#page-title').textContent = title;
   $('#breadcrumb-page').textContent = title;
@@ -298,7 +307,7 @@ function navigate() {
   document.title = `${title} · Durable Engine`;
   document.querySelectorAll('.page-section').forEach((section) => { section.hidden = section.id !== `page-${state.page}`; });
   document.querySelectorAll('.nav-link').forEach((link) => { link.classList.toggle('active', link.dataset.page === state.page); link.setAttribute('aria-current', link.dataset.page === state.page ? 'page' : 'false'); });
-  document.querySelector('.heading-actions').hidden = ['ledger', 'connections', 'lab'].includes(state.page);
+  document.querySelector('.heading-actions').hidden = ['ledger', 'connections', 'lab', 'workflows', 'approvals', 'cases', 'documents', 'applications', 'synchronization', 'templates'].includes(state.page);
   render();
 }
 
@@ -430,5 +439,6 @@ window.addEventListener('resize', () => {
   topologyFrame = requestAnimationFrame(() => { drawTopology(); chart(selectedRun()); });
 });
 initPlatform({ api, toast, escape, icon });
+initBusiness({ api, toast, escape, icon });
 navigate();
 void refresh();

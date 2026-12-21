@@ -6,6 +6,7 @@ services:
     command: ["dashboard", "--host", "0.0.0.0", "--port", "8088"]
     user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
     environment:
+      DURABLE_ENGINE_EXAMPLES: "${DURABLE_ENGINE_EXAMPLES:-1}"
       DURABLE_ENGINE_TOKEN: "${DURABLE_ENGINE_TOKEN:-}"
       DURABLE_ENGINE_INGRESS_SECRET: "${DURABLE_ENGINE_INGRESS_SECRET:-}"
     ports:

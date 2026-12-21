@@ -1,0 +1,59 @@
+{
+  "products": [
+    {
+      "sku": "BC-2D-4500",
+      "name": "Cordless 2D barcode scanner, charging dock included",
+      "quantity": 100,
+      "price": 28900,
+      "storefront": {
+        "stock": 20,
+        "name": "2D barcode scanner with USB cradle",
+        "price": 29950
+      }
+    },
+    {
+      "sku": "LBL-100X150",
+      "name": "Direct thermal labels, 100 × 150 mm, roll of 500",
+      "quantity": 284,
+      "price": 890
+    },
+    {
+      "sku": "PRT-TT-203",
+      "name": "Thermal transfer label printer, 203 dpi",
+      "quantity": 16,
+      "price": 18750
+    },
+    {
+      "sku": "RBN-110-BLK",
+      "name": "Black wax ribbon, 110 mm × 300 m",
+      "quantity": 73,
+      "price": 625
+    },
+    {
+      "sku": "STN-BC-45",
+      "name": "Adjustable scanner stand",
+      "quantity": 46,
+      "price": 950
+    }
+  ],
+  "purchase_order": {
+    "id": "PO-AMD-260841",
+    "partner_id": "supplier-a",
+    "currency": "INR",
+    "total": "25000.00",
+    "items": [
+      {
+        "sku": "BC-2D-4500",
+        "quantity": 1,
+        "unit_price": "22200.00"
+      },
+      {
+        "sku": "STN-BC-45",
+        "quantity": 4,
+        "unit_price": "700.00"
+      }
+    ]
+  },
+  "invoice_number": "AT-26-4178",
+  "supplier_name": "Aravalli Tracking Supplies"
+}

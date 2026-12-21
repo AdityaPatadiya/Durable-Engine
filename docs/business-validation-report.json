@@ -1,0 +1,68 @@
+{
+  "validated_at": "2026-12-03T10:42:43.817776+00:00",
+  "scope": "Local single-host business workspace implementation; external HTTP/GitHub contracts tested against loopback fixtures, not live vendor accounts.",
+  "default_suite": {
+    "passed": 146,
+    "skipped": 4,
+    "failed": 0
+  },
+  "business_suite": {
+    "passed": 23,
+    "failed": 0
+  },
+  "static_checks": {
+    "ruff": "passed",
+    "format": "passed",
+    "mypy": "passed, strict project settings, Python 3.12 target, 79 source files"
+  },
+  "browser_business": {
+    "ok": true,
+    "journeys": [
+      "visual builder create and save",
+      "edited manager approval",
+      "dependent stock reservation and shipment",
+      "case search and notes",
+      "partner PDF upload",
+      "purchase-order match and document approval",
+      "two-way synchronization preview/apply/conflict review",
+      "guided HTTP action setup",
+      "mobile viewport"
+    ],
+    "evidence": "output/business-browser"
+  },
+  "browser_existing_delivery_tools": {
+    "ok": true,
+    "checks": [
+      "publish",
+      "inspect",
+      "pipeline revision",
+      "real failure lab",
+      "integrity verification",
+      "legacy file demo",
+      "mobile overflow",
+      "browser errors",
+      "uncertain replay guard",
+      "operator reconciliation without resending"
+    ]
+  },
+  "docker": {
+    "state": "healthy",
+    "python": "3.11.18",
+    "sqlite": "3.46.1",
+    "health": "ready",
+    "integrity_verify": true,
+    "business_worker_error": null,
+    "host_and_container_asset_hashes": "matching",
+    "isolated_http_walkthrough": {
+      "order": "completed",
+      "image_only_invoice_pdf": "ocr-patterns",
+      "purchase_order_match": true,
+      "reviewed_accounts_workflow": "completed"
+    }
+  },
+  "packaging": {
+    "engine_wheel": "built; business modules and UI bytes match source",
+    "independent_client_wheel": "built"
+  },
+  "publication": "Changes remain local; no commit, push, hosting publication or external issue/message creation performed in this implementation round."
+}
