@@ -1,0 +1,11 @@
+{
+  "invoice_number": "RM-207",
+  "po_number": "PO-751",
+  "supplier_id": "rivermill",
+  "currency": "INR",
+  "total": "1500.00",
+  "items": [
+    {"sku": "ROLL-4", "quantity": 10, "unit_price": "100.00"},
+    {"sku": "BOX-5", "quantity": 1, "unit_price": "500.00"}
+  ]
+}

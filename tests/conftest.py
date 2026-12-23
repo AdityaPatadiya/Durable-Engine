@@ -18,6 +18,13 @@ from durable_engine.ingestion.record import Record
 SAMPLES_DIR = Path(__file__).parent.parent / "samples"
 
 
+@pytest.fixture(autouse=True)
+def isolate_partner_services(monkeypatch):
+    """Tests using a dashboard must never poll or deliver through developer accounts."""
+    for name in ("IMAP_HOST", "SMTP_HOST", "GST_TOKEN"):
+        monkeypatch.delenv("DURABLE_" + name, raising=False)
+
+
 @pytest.fixture
 def sample_csv_path() -> Path:
     return SAMPLES_DIR / "sample.csv"

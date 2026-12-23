@@ -61,12 +61,15 @@ class Client:
         self.timeout = timeout
         self.opener = build_opener(ProxyHandler({}), _NoRedirects())
 
-    def _business(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        headers = {"Content-Type": "application/json"}
+    def _business(self, path: str, body: dict[str, Any] | bytes | None = None) -> dict[str, Any]:
+        email = isinstance(body, bytes)
+        headers = {"Content-Type": "message/rfc822" if email else "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        data = encode(body) if body is not None else None
-        if data and len(data) > 1024 * 1024:
+        data = body if isinstance(body, bytes) else encode(body) if body is not None else None
+        if email and data and len(data) > 15 * 1024 * 1024:
+            raise DeliveryError("Email exceeds 15 MiB", retryable=False)
+        if not email and data and len(data) > 1024 * 1024:
             raise DeliveryError("Workflow request exceeds 1 MiB", retryable=False)
         try:
             with self.opener.open(
@@ -112,8 +115,86 @@ class Client:
             body["case_id"] = case_id
         return self._business("/runs", body)
 
+    def record_goods_receipt(self, receipt: dict[str, Any]) -> dict[str, Any]:
+        """Record accepted quantities. Retry with the same receipt ID and body."""
+        return self._business("/goods-receipts", receipt)
+
+    def goods_receipts(self, po_number: str) -> dict[str, Any]:
+        return self._business("/goods-receipts?po_number=" + quote(po_number, safe=""))
+
+    def partner_services(self) -> dict[str, Any]:
+        return self._business("/partner-services")
+
+    def save_partner_services(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """Configure supplier routing and an optional GSTIN requirement as an administrator."""
+        return self._business("/partner-services", settings)
+
+    def import_email(self, raw: bytes) -> dict[str, Any]:
+        """Submit a complete RFC 822 message to the same matcher used for IMAP."""
+        return self._business("/partner-services/import", raw)
+
+    def check_mailbox(self) -> dict[str, Any]:
+        return self._business("/partner-services/check", {})
+
+    def check_supplier_gst(self, partner_id: str) -> dict[str, Any]:
+        return self._business("/partner-services/gst", {"partner_id": partner_id})
+
+    def retry_decision_email(
+        self, job_id: str, *, accept_duplicate: bool = False
+    ) -> dict[str, Any]:
+        return self._business(
+            "/partner-services/mail/" + quote(job_id, safe="") + "/retry",
+            {"accept_duplicate": accept_duplicate},
+        )
+
+    def document_issuers(self) -> dict[str, Any]:
+        return self._business("/document-issuers")
+
+    def save_document_issuer(self, policy: dict[str, Any]) -> dict[str, Any]:
+        """Register a public certificate or update its policy as an administrator."""
+        return self._business("/document-issuers", policy)
+
+    def check_document(self, document_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        return self._business(
+            "/documents/" + quote(document_id, safe="") + "/validate", {"fields": fields}
+        )
+
+    def review_document(
+        self,
+        document_id: str,
+        fields: dict[str, Any],
+        *,
+        version: int,
+        decision: str,
+        note: str,
+        risk_acknowledged: bool = False,
+    ) -> dict[str, Any]:
+        return self._business(
+            "/documents/" + quote(document_id, safe="") + "/review",
+            {
+                "fields": fields,
+                "version": version,
+                "decision": decision,
+                "note": note,
+                "risk_acknowledged": risk_acknowledged,
+            },
+        )
+
+    def compare_documents(self, document_id: str, baseline: str = "") -> dict[str, Any]:
+        return self._business(
+            "/documents/"
+            + quote(document_id, safe="")
+            + "/versions?baseline="
+            + quote(baseline, safe="")
+        )
+
     def workflow_run(self, run_id: str) -> dict[str, Any]:
         return self._business("/runs/" + quote(run_id, safe=""))
+
+    def submit_callback(self, run_id: str, step_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Resume a waiting step. Repeating the identical response is idempotent."""
+        path = "/runs/" + quote(run_id, safe="") + "/steps/" + quote(step_id, safe="") + "/callback"
+        return self._business(path, data)
 
     def business_case(self, case_id: str) -> dict[str, Any]:
         return self._business("/cases/" + quote(case_id, safe=""))

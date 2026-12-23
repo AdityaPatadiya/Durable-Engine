@@ -11,8 +11,8 @@ body {
   flex: 1;
   margin-top: 8px;
 }
-.sidebar .workspace {
-  margin: 24px 0 12px;
+.sidebar > .nav-label {
+  margin-top: 32px;
 }
 .sidebar-bottom {
   padding-top: 12px;
@@ -605,7 +605,7 @@ body {
 }
 .builder-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) 0 var(--properties-width, 340px);
   border-top: 1px solid var(--border);
   min-height: 600px;
 }
@@ -644,6 +644,13 @@ body {
   border-radius: 10px;
   box-shadow: 0 3px 8px #263d2810;
   cursor: pointer;
+}
+.workflow-node.dragging {
+  z-index: 1;
+  user-select: none;
+}
+.workflow-node.dragging .node-drag-handle {
+  cursor: grabbing;
 }
 .workflow-node.selected {
   border: 2px solid #31734a;
@@ -878,9 +885,6 @@ body {
   color: #76816f;
 }
 @media (max-width: 1200px) {
-  .builder-body {
-    grid-template-columns: minmax(0, 1fr) 300px;
-  }
   .builder-actions {
     width: 100%;
   }
@@ -893,7 +897,10 @@ body {
 }
 @media (max-width: 850px) {
   .builder-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #properties-resizer {
+    display: none;
   }
   .workflow-properties {
     border-left: 0;
@@ -1030,7 +1037,6 @@ body {
   .sidebar .brand-engine {
     display: block;
   }
-  .sidebar .workspace,
   .sidebar > .nav-label,
   .sidebar nav > .nav-label,
   .sidebar-bottom {
@@ -1159,4 +1165,51 @@ body {
 }
 .case-source > p {
   font-size: 14px;
+}
+.routing-sections,
+.routing-form,
+.linked-deliveries {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.routing-sections .panel {
+  min-width: 0;
+  padding: 24px;
+}
+.routing-sections h2 {
+  margin: 0 0 10px;
+  font-size: 19px;
+}
+.route-row,
+.linked-deliveries > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.route-row > strong,
+.linked-deliveries strong {
+  margin-right: auto;
+}
+.routing-sections summary,
+.routing-form summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.routing-sections pre,
+.business-dialog pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 380px;
+  overflow: auto;
+}
+#profile-fields {
+  width: 100%;
+  padding: 12px;
+  border-radius: 8px;
+  font: 15px/1.6 monospace;
 }

@@ -5,7 +5,10 @@ starts a workflow; rules choose its path; action results feed dependent steps;
 people approve proposals or documents; a business case collects the history.
 Everything runs locally in the same dashboard container by default.
 
-## Start and try the eight features
+For the shared delivery ledger, event subscriptions, verification profiles,
+callbacks and example investigations, see [Unified execution](UNIFIED_EXECUTION.md).
+
+## Start and try the original eight features
 
 ```bash
 # Host: Python 3.11 or newer
@@ -29,7 +32,7 @@ use a different workflow ID in the builder to keep a separate variant.
 | Business approval inbox | Open the high-value order in **Approval inbox**; edit its address, add a note, approve or reject. | Only configured input fields can change. Approval releases dependent actions; rejection stops that run's remaining actions. Decisions retain actor, note and reviewed version. |
 | Visual workflow builder | Open a workflow's builder; add blocks, choose dependencies, drag positions, edit conditions and input bindings; save. | Connected SVG edges reflect the same dependency graph the runner executes. Forms define workflow inputs, branch rules, application actions, reviewer fields and document requests. Cycles and invalid result dependencies are rejected. |
 | Business case dashboard | Open the order's case, or search its reference in **Business cases**. | One reference groups workflow runs, accepted source-event data, application results, partner documents, approvals and operator notes. Categories distinguish orders, shipments and incidents. |
-| Partner document exchange | Run **Supplier invoice exchange**. Download the sample invoice, then upload it at `/partner`. Review it under **Partner documents**. | Extracts PDF/text/CSV/JSON/image fields; checks supplier, currency, total and SKU quantities/prices against a purchase order; always waits for a human before registering the invoice in accounts. |
+| Partner document exchange | Run **Supplier invoice exchange**. Download the sample invoice, then upload it at `/partner`. Review it under **Verification center**. | Extracts PDF/text/CSV/JSON/image fields; checks supplier, currency, total, SKU quantities and prices against a purchase order and warehouse receipts, flags duplicates and compares versions, always waits for a human before registering the invoice in accounts. |
 | Two-way synchronization | Install **Two-way stock and catalog sync**. Preview, apply, then choose a value for the product-name difference. | Warehouse quantity updates storefront stock; storefront price updates warehouse price. Manual fields create review differences. Writes check record versions; a later equal snapshot produces no writes. |
 | Connectors and templates | Open **Applications**, add an HTTP connection, configure paths or select GitHub, then choose it during template setup. | Persistent local warehouse/storefront/ticketing/logistics/accounts/notification examples; HTTP profiles, generic versioned records, webhooks and GitHub issue creation. Secrets are environment references. |
 
@@ -51,7 +54,7 @@ not update an initialized workspace.
   an inventory record using your product SKU. In the order workflow, choose the
   product and quantity. The form suggests an editable amount from its warehouse
   price. External warehouse connections take input directly from the form or event.
-- **Use a purchase order.** In **Partner documents → Purchase orders**, create a
+- **Use a purchase order.** In **Verification center → Purchase orders**, create a
   purchase order with its partner ID and line items. In **Supplier invoice exchange**,
   select that order and verify the reference and supplier before starting.
   The partner portal lets administrators switch between partner inboxes. A
@@ -87,13 +90,18 @@ DURABLE_ENGINE_EXAMPLES=0 .venv/bin/durable-engine serve --port 8098 --data-dir 
 
 ### An invoice walkthrough
 
+See [Invoice controls](INVOICE_CONTROLS.md) for receipt entry, duplicate checks
+and a version comparison exercise. Fresh example workspaces include a fictional
+receipt. On an upgraded workspace, record the quantities actually received in
+**Verification center → Goods receipts** before approving an invoice.
+
 1. Install **Supplier invoice exchange** and run it with the supplied example:
    `reference=AP-26-08417`, `partner_id=supplier-a`, `po_number=PO-AMD-260841`.
 2. The document step creates an open partner request. Open `/partner` (the local
    administrator can preview supplier-a) and download the example invoice.
 3. Upload that PDF to the request. The document appears as `needs_review`.
-4. Under **Partner documents**, open the invoice, compare its original text and
-   extracted values, and correct fields if needed. **Check purchase order** reruns
+4. Under **Verification center**, open the invoice, compare its original text and
+   extracted values, and correct fields if needed. **Check three-way match** reruns
    validation without approving anything.
 5. Add a review note and choose **Approve and release**. A mismatching invoice
    cannot be approved. Rejecting leaves the request open for a replacement.
@@ -276,7 +284,7 @@ OCR up to three scanned PDF pages. Extraction runs in a bounded subprocess with
 memory/CPU/wall-time limits. Docker includes Tesseract and Poppler. For host OCR,
 install `tesseract-ocr` and `poppler-utils`; without them scans require manual field
 entry. This is deterministic field extraction and matching for the documented
-invoice shape, not general-purpose document understanding. Unrecognized layouts
+invoice shape and configured report profiles. Unrecognized layouts
 remain reviewable and never auto-approve. Text invoice line items use
 `SKU | quantity | unit_price`; CSV uses the invoice fields plus one row per SKU.
 

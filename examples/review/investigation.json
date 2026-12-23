@@ -1,0 +1,6 @@
+{
+  "host_id": "HOST_001",
+  "analyst": "Ravi Shah",
+  "verdict": "confirmed",
+  "findings": "The service configuration change has no corresponding maintenance record."
+}

@@ -76,18 +76,10 @@ CSV/JSONL file (up to 2 MB and 25,000 records). Select destinations, workers,
 batch size, retries, and simulated error rate. A 100% simulated error rate makes
 it easy to inspect failed deliveries in the dead-letter queue.
 
-All dashboard destinations use **mock connections**; transformations, queues,
-retries, and circuit breakers execute through the real engine. Live network
-sources, external destinations, and DLQ replay remain available through the
-existing CLI. The dashboard starts its own runs; it does not attach to a
-separately running CLI process. Throughput counts destination deliveries, so ten
-records sent to four destinations produce forty delivery outcomes.
-
-Run summaries, uploaded inputs, and DLQ files are isolated under
-`output/dashboard/<run-id>/`. The twenty most recent summaries are loaded after
-a restart; files remain on disk until removed. Dashboard runs do not use or
-modify `output/checkpoint.json` or your existing DLQ. Stop requests let queued
-records finish before the run ends.
+The current dashboard uses the shared SQLite delivery ledger for file runs.
+Its four simulated destinations use the original serializers. Select **Trace
+file events** to follow each record. The standalone CLI retains its own
+dispatchers and JSONL dead-letter files. See [Unified execution](UNIFIED_EXECUTION.md).
 
 The dashboard binds to loopback by default and is intended for local use. Its
 API has no login. The dedicated Compose file also publishes its port only on

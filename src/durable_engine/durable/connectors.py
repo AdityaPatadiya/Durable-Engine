@@ -220,6 +220,11 @@ class SqliteConnector:
 class MockConnector:
     async def send(self, delivery: dict[str, Any], config: Destination) -> Outcome:
         await asyncio.sleep(config.mock_latency_ms / 1000)
+        if config.mock_error_rate:
+            seed = f"{delivery['id']}:{delivery['attempts']}".encode()
+            sample = int.from_bytes(hashlib.sha256(seed).digest()[:4], "big") / 2**32
+            if sample < config.mock_error_rate:
+                return Outcome("retry", "Simulated destination failure")
         if delivery["cycle_attempts"] <= config.fail_first:
             return Outcome("retry", "Injected transient failure")
         return Outcome("succeeded", receipt={"simulated": True})

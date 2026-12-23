@@ -169,25 +169,36 @@ class Journal:
         )
 
     def put_pipeline(self, pipeline: Pipeline) -> dict[str, Any]:
-        config = canonical(pipeline.model_dump(mode="json"))
+        if pipeline.id in {"internal", "file-fanout"}:
+            raise ValueError("This pipeline ID is reserved by the engine")
+        if any(d.kind == "application" for d in pipeline.destinations):
+            raise ValueError("Application deliveries are reserved for the workflow worker")
         with self.transaction() as db:
-            old = db.execute(
-                "SELECT revision,config FROM pipelines WHERE id=? ORDER BY revision DESC LIMIT 1",
-                (pipeline.id,),
-            ).fetchone()
-            if old and old["config"] == config:
-                return {"revision": old["revision"], **pipeline.model_dump(mode="json")}
-            revision = old["revision"] + 1 if old else 1
-            db.execute(
-                "INSERT INTO pipelines VALUES(?,?,?,?)",
-                (pipeline.id, revision, config, time.time()),
-            )
-            self.audit(
-                db,
-                "pipeline.revised",
-                pipeline.id,
-                {"revision": revision, "config_hash": digest(config)},
-            )
+            return self._put_pipeline(db, pipeline)
+
+    def _put_pipeline(self, db: sqlite3.Connection, pipeline: Pipeline) -> dict[str, Any]:
+        config = canonical(pipeline.model_dump(mode="json"))
+        old = db.execute(
+            "SELECT revision,config FROM pipelines WHERE id=? ORDER BY revision DESC LIMIT 1",
+            (pipeline.id,),
+        ).fetchone()
+        if old and (json.loads(old["config"])["destinations"][0]["kind"] == "application") != (
+            pipeline.destinations[0].kind == "application"
+        ):
+            raise ConflictError("Reserved application pipeline identity")
+        if old and old["config"] == config:
+            return {"revision": old["revision"], **pipeline.model_dump(mode="json")}
+        revision = old["revision"] + 1 if old else 1
+        db.execute(
+            "INSERT INTO pipelines VALUES(?,?,?,?)",
+            (pipeline.id, revision, config, time.time()),
+        )
+        self.audit(
+            db,
+            "pipeline.revised",
+            pipeline.id,
+            {"revision": revision, "config_hash": digest(config)},
+        )
         return {"revision": revision, **pipeline.model_dump(mode="json")}
 
     def pipelines(self) -> list[dict[str, Any]]:
@@ -195,119 +206,140 @@ class Journal:
             rows = self.db.execute(
                 "SELECT p.* FROM pipelines p JOIN (SELECT id,MAX(revision) r FROM pipelines "
                 "GROUP BY id) latest "
-                "ON p.id=latest.id AND p.revision=latest.r ORDER BY p.id"
+                "ON p.id=latest.id AND p.revision=latest.r "
+                "WHERE json_extract(p.config,'$.destinations[0].kind')!='application' ORDER BY p.id"
             ).fetchall()
         return [{**json.loads(row["config"]), "revision": row["revision"]} for row in rows]
 
     def accept(
         self, pipeline_id: str, event: Event, checkpoint: tuple[str, int] | None = None
     ) -> dict[str, Any]:
+        with self.transaction() as db:
+            return self.accept_in(db, pipeline_id, event, checkpoint)
+
+    def accept_in(
+        self,
+        db: sqlite3.Connection,
+        pipeline_id: str,
+        event: Event,
+        checkpoint: tuple[str, int] | None = None,
+        *,
+        application: bool = False,
+        parent: str = "",
+        case_id: str = "",
+    ) -> dict[str, Any]:
+        """Enqueue work in the transaction that produced it."""
         body = canonical(event.model_dump(mode="json", exclude_none=True))
         event_key = digest(canonical([pipeline_id, event.source, event.id]))
         now = time.time()
-        with self.transaction() as db:
-            existing = db.execute("SELECT * FROM events WHERE event_key=?", (event_key,)).fetchone()
-            if existing:
-                if existing["body_hash"] != digest(body):
-                    raise ConflictError(
-                        "This source/event ID already exists with different content"
-                    )
-                if checkpoint:
-                    self._checkpoint(db, checkpoint, now)
-                return self._acceptance(db, existing["seq"], True)
-            row = db.execute(
-                "SELECT * FROM pipelines WHERE id=? ORDER BY revision DESC LIMIT 1", (pipeline_id,)
-            ).fetchone()
-            if not row:
-                raise KeyError("Pipeline not found")
-            pipeline = Pipeline.model_validate_json(row["config"])
-            if not pipeline.enabled:
-                raise ConflictError("Pipeline is paused for new events")
-            destinations = [
-                d
-                for d in pipeline.destinations
-                if (not d.event_types or event.type in d.event_types)
-                and (
-                    d.when is None
-                    or d.when.matches({"data": event.data, "event": event.model_dump(mode="json")})
-                )
-            ]
-            pending = db.execute(
-                "SELECT COUNT(*) FROM deliveries WHERE state IN "
-                "('pending','retry','inflight','uncertain','failed')"
-            ).fetchone()[0]
-            if pending + len(destinations) > self.max_pending:
-                raise CapacityError(
-                    "Delivery backlog is full; retry acceptance later with the same event ID"
-                )
-            # Render before any inserts: one invalid destination rejects the whole event.
-            rendered = [
-                (destination, *render(event, destination, now)) for destination in destinations
-            ]
-            cursor = db.execute(
+        existing = db.execute("SELECT * FROM events WHERE event_key=?", (event_key,)).fetchone()
+        if existing:
+            if existing["body_hash"] != digest(body):
+                raise ConflictError("This source/event ID already exists with different content")
+            if checkpoint:
+                self._checkpoint(db, checkpoint, now)
+            return self._acceptance(db, existing["seq"], True)
+        row = db.execute(
+            "SELECT * FROM pipelines WHERE id=? ORDER BY revision DESC LIMIT 1", (pipeline_id,)
+        ).fetchone()
+        if not row:
+            raise KeyError("Pipeline not found")
+        pipeline = Pipeline.model_validate_json(row["config"])
+        if any(d.kind == "application" for d in pipeline.destinations) and not application:
+            raise ValueError("Internal destinations cannot accept public events")
+        if not pipeline.enabled:
+            raise ConflictError("Pipeline is paused for new events")
+        destinations = [
+            d
+            for d in pipeline.destinations
+            if (not d.event_types or event.type in d.event_types)
+            and (
+                d.when is None
+                or d.when.matches({"data": event.data, "event": event.model_dump(mode="json")})
+            )
+        ]
+        pending = db.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE state IN "
+            "('pending','retry','inflight','uncertain','failed')"
+        ).fetchone()[0]
+        if pending + len(destinations) > self.max_pending:
+            raise CapacityError(
+                "Delivery backlog is full; retry acceptance later with the same event ID"
+            )
+        # Render before any inserts: one invalid destination rejects the whole event.
+        rendered = [(destination, *render(event, destination, now)) for destination in destinations]
+        cursor = db.execute(
+            "INSERT INTO "
+            "events(event_key,pipeline,revision,source,event_id,subject,body,body_hash,created)"
+            " "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                event_key,
+                pipeline_id,
+                row["revision"],
+                event.source,
+                event.id,
+                event.subject,
+                body,
+                digest(body),
+                now,
+            ),
+        )
+        seq = cursor.lastrowid
+        assert seq is not None
+        for destination, payload, content_type in rendered:
+            delivery_id = digest(canonical([event_key, destination.name]))
+            db.execute(
                 "INSERT INTO "
-                "events(event_key,pipeline,revision,source,event_id,subject,body,body_hash,created)"
-                " "
-                "VALUES(?,?,?,?,?,?,?,?,?)",
+                "deliveries(id,event_seq,pipeline,destination,config,subject,payload,payload_hash,"
+                "content_type,state,available,created,updated) "
+                "VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
                 (
-                    event_key,
+                    delivery_id,
+                    seq,
                     pipeline_id,
-                    row["revision"],
-                    event.source,
-                    event.id,
+                    destination.name,
+                    canonical(destination.model_dump()),
                     event.subject,
-                    body,
-                    digest(body),
+                    payload,
+                    digest(payload),
+                    content_type,
+                    now,
+                    now,
                     now,
                 ),
             )
-            seq = cursor.lastrowid
-            assert seq is not None
-            for destination, payload, content_type in rendered:
-                delivery_id = digest(canonical([event_key, destination.name]))
-                db.execute(
-                    "INSERT INTO "
-                    "deliveries(id,event_seq,pipeline,destination,config,subject,payload,payload_hash,"
-                    "content_type,state,available,created,updated) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
-                    (
-                        delivery_id,
-                        seq,
-                        pipeline_id,
-                        destination.name,
-                        canonical(destination.model_dump()),
-                        event.subject,
-                        payload,
-                        digest(payload),
-                        content_type,
-                        now,
-                        now,
-                        now,
-                    ),
-                )
-                db.execute(
-                    "INSERT OR IGNORE INTO gates VALUES(?,?,0,0)", (pipeline_id, destination.name)
-                )
-            self.audit(
-                db,
-                "event.accepted",
-                event_key,
-                {
-                    "pipeline": pipeline_id,
-                    "revision": row["revision"],
-                    "body_hash": digest(body),
-                    "deliveries": [
-                        {"id": digest(canonical([event_key, d.name])), "payload_hash": digest(p)}
-                        for d, p, _ in rendered
-                    ],
-                },
+            db.execute(
+                "INSERT OR IGNORE INTO gates VALUES(?,?,0,0)", (pipeline_id, destination.name)
             )
-            if checkpoint:
-                self._checkpoint(db, checkpoint, now)
-            from durable_engine.business.store import enqueue_triggers
+        self.audit(
+            db,
+            "event.accepted",
+            event_key,
+            {
+                "pipeline": pipeline_id,
+                "revision": row["revision"],
+                "body_hash": digest(body),
+                "deliveries": [
+                    {"id": digest(canonical([event_key, d.name])), "payload_hash": digest(p)}
+                    for d, p, _ in rendered
+                ],
+            },
+        )
+        if checkpoint:
+            self._checkpoint(db, checkpoint, now)
+        from durable_engine.business.store import enqueue_triggers
 
-            enqueue_triggers(db, pipeline_id, seq, event.model_dump(mode="json", exclude_none=True))
-            return self._acceptance(db, seq, False)
+        if not application:
+            enqueue_triggers(
+                db,
+                pipeline_id,
+                seq,
+                event.model_dump(mode="json", exclude_none=True),
+                parent=parent,
+                case_id=case_id,
+            )
+        return self._acceptance(db, seq, False)
 
     @staticmethod
     def _checkpoint(db: sqlite3.Connection, checkpoint: tuple[str, int], now: float) -> None:
@@ -366,6 +398,18 @@ class Journal:
             self.audit(
                 db, "delivery.recovered", row["id"], {"state": state, "attempt": row["attempts"]}
             )
+
+            self._record_result(db, row["id"], state)
+
+    @staticmethod
+    def _record_result(db: sqlite3.Connection, identifier: str, state: str) -> None:
+        if (
+            state in {"failed", "uncertain", "succeeded"}
+            and db.execute("SELECT 1 FROM sqlite_master WHERE name='delivery_results'").fetchone()
+        ):
+            from durable_engine.business.events import delivery_result
+
+            delivery_result(db, identifier)
 
     def claim(self, owner: str, now: float | None = None) -> dict[str, Any] | None:
         now = time.time() if now is None else now
@@ -503,35 +547,42 @@ class Journal:
                     "ambiguous": unresolved and state != "succeeded",
                 },
             )
+            self._record_result(db, delivery["id"], state)
             return True
 
     def replay(self, delivery_id: str, reason: str, force: bool = False) -> dict[str, Any]:
         if not reason.strip():
             raise ValueError("An operator reason is required")
         with self.transaction() as db:
-            row = db.execute("SELECT * FROM deliveries WHERE id=?", (delivery_id,)).fetchone()
-            if not row:
-                raise KeyError("Delivery not found")
-            if row["state"] not in {"failed", "uncertain"}:
-                raise ConflictError("Only failed or uncertain deliveries can be replayed")
-            if row["state"] == "uncertain" and not force:
-                raise ConflictError(
-                    "Outcome is uncertain: inspect the receiver; force=true explicitly accepts "
-                    "duplicate risk"
-                )
-            now = time.time()
-            db.execute(
-                "UPDATE deliveries SET state='pending',available=?,updated=?,cycle_attempts=0,"
-                "replay_count=replay_count+1,sending=0 WHERE id=?",
-                (now, now, delivery_id),
-            )
-            self.audit(
-                db,
-                "delivery.replayed",
-                delivery_id,
-                {"reason": reason[:1000], "force": force, "from": row["state"]},
-            )
+            self.replay_in(db, delivery_id, reason, force)
         return self.delivery(delivery_id)
+
+    def replay_in(self, db: sqlite3.Connection, delivery_id: str, reason: str, force: bool) -> None:
+        from durable_engine.business.execution import reopen
+
+        reopen(db, delivery_id)
+        row = db.execute("SELECT * FROM deliveries WHERE id=?", (delivery_id,)).fetchone()
+        if not row:
+            raise KeyError("Delivery not found")
+        if row["state"] not in {"failed", "uncertain"}:
+            raise ConflictError("Only failed or uncertain deliveries can be replayed")
+        if row["state"] == "uncertain" and not force:
+            raise ConflictError(
+                "Outcome is uncertain: inspect the receiver; force=true explicitly accepts "
+                "duplicate risk"
+            )
+        now = time.time()
+        db.execute(
+            "UPDATE deliveries SET state='pending',available=?,updated=?,cycle_attempts=0,"
+            "replay_count=replay_count+1,sending=0 WHERE id=?",
+            (now, now, delivery_id),
+        )
+        self.audit(
+            db,
+            "delivery.replayed",
+            delivery_id,
+            {"reason": reason[:1000], "force": force, "from": row["state"]},
+        )
 
     def delivery(self, delivery_id: str) -> dict[str, Any]:
         with self.lock:
@@ -578,6 +629,9 @@ class Journal:
                 raise KeyError("Delivery not found")
             if row["state"] != "uncertain":
                 raise ConflictError("Only an uncertain outcome can be manually reconciled")
+            from durable_engine.business.execution import reopen
+
+            reopen(db, delivery_id)
             receipt = canonical(
                 {
                     "level": "operator_assertion",
@@ -599,6 +653,8 @@ class Journal:
                 ),
             )
             self.audit(db, "delivery.resolved", delivery_id, json.loads(receipt))
+            if decision == "committed":
+                self._record_result(db, delivery_id, "succeeded")
         return self.delivery(delivery_id)
 
     @staticmethod

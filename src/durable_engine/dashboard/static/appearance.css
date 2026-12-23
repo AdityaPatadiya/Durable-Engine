@@ -1,0 +1,212 @@
+/* Shared controls and responsive panel widths. */
+.app-shell { --nav-width: var(--sidebar-width, 246px); }
+#theme-toggle, #sidebar-toggle { width: 34px; height: 34px; color: #53665c; }
+#theme-toggle { display: inline-flex; }
+.partner-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.partner-controls > span { overflow-wrap: anywhere; }
+.sidebar .profile:hover { background: #f5f7f5; }
+.sidebar nav { scrollbar-width: thin; }
+.sidebar .nav-link { white-space: nowrap; }
+.sidebar .nav-link > svg + svg { margin-left: auto; width: 13px; }
+.profile-avatar { flex: none; }
+.panel-resizer {
+  position: relative;
+  z-index: 3;
+  width: 12px;
+  margin-left: -6px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+#sidebar-resizer { position: fixed; inset: 0 auto 0 var(--nav-width); z-index: 11; }
+.panel-resizer::before, .panel-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 5px;
+  width: 3px;
+}
+.panel-resizer::after { height: 38px; background: #a5b6ad; }
+.panel-resizer:is(:hover, :focus-visible, .resizing)::before {
+  background: var(--green);
+  height: 100%;
+  width: 2px;
+}
+.panel-resizer:is(:hover, :focus-visible, .resizing)::after { background: var(--green); width: 5px; }
+.panel-resizer:focus-visible { outline: none; }
+body:has(.resizing) { user-select: none; cursor: col-resize; }
+
+@media (min-width: 941px) {
+  .sidebar-compact { --nav-width: 72px; }
+  .sidebar-compact .sidebar { padding-inline: 10px; }
+  .sidebar-compact .brand { padding: 0; justify-content: center; margin-bottom: 20px; }
+  .sidebar-compact :is(.brand > span:last-child, .nav-label, .nav-count, .nav-link > svg + svg,
+    .profile > :not(.profile-avatar), #sidebar-resizer) { display: none; }
+  .sidebar-compact .nav-link { font-size: 0; gap: 0; justify-content: center; }
+  .sidebar-compact .nav-link .icon { width: 19px; height: 19px; }
+  .sidebar-compact .profile { margin-inline: 0; padding-inline: 0; justify-content: center; }
+}
+@media (max-width: 940px) {
+  #sidebar-toggle, #sidebar-resizer { display: none; }
+  .sidebar nav { scrollbar-width: none; }
+}
+@media (min-width: 721px) and (max-width: 940px) {
+  .sidebar .nav-link { font-size: 0; gap: 0; }
+  .sidebar .nav-link > svg + svg { display: none; }
+  .partner-header .brand > span:last-child { display: block; }
+  .partner-header .brand-symbol { margin-bottom: 0; }
+}
+@media (max-width: 720px) {
+  .topbar .breadcrumb > span, #help-button, .topbar .topbar-divider { display: none; }
+  .topbar .breadcrumb { min-width: 0; }
+  .topbar .breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar .topbar-right { flex-shrink: 0; gap: 6px; }
+  .sidebar .brand-symbol { margin-bottom: 0; }
+  .partner-header .brand > span:last-child { display: block; }
+  .partner-header .brand-symbol { margin-bottom: 0; }
+}
+@media (max-width: 440px) {
+  .topbar .small-avatar { display: none; }
+  .topbar .connection-pill { max-width: 128px; }
+}
+
+/* Keep the same status colors across workflow steps, delivery tools and the portal. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101719;
+  --surface: #192225;
+  --raised: #222f32;
+  --field: #111b1e;
+  --border: #314044;
+  --outline: #43565a;
+  --text: #eaf1ef;
+  --muted: #acbcbe;
+  --green: #8cdeb6;
+  --green-dark: #95e3ba;
+  --green-bg: #203e34;
+  --blue-bg: #233851;
+  --amber-bg: #41341e;
+  --red-bg: #482d2c;
+  --violet-bg: #382e4d;
+  --blue: #a7cbff;
+  --amber: #f4c780;
+  --red: #ffada2;
+  --violet: #d6b7ff;
+  background: var(--bg);
+  color: var(--text);
+  accent-color: var(--green);
+
+  & :is(.sidebar, .topbar, .panel, .metric-card, .business-metric, .workflow-properties,
+    .node, dialog, .business-dialog .dialog-header) {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border);
+  }
+  & dialog::backdrop { background: #04090bd1; }
+  & dialog { box-shadow: 0 26px 96px #0007; }
+  & :is(.brand-symbol, .brand-symbol span, .eyebrow, .business-empty > .icon,
+    .document-intro .icon, .text-button, .attachment-card a, .guide-mark,
+    .success-number, .check-mark, .business-dialog summary, .business-metric strong,
+    .ownership-list strong, .sync-pair > span:nth-child(2), .destination-card-stats strong,
+    .guide-steps > div > span, .engine-node-symbol, .engine-node-symbol span) { color: var(--green); }
+  & :is(.brand-engine, .profile small, .profile > .icon, .nav-label, .breadcrumb, .crumb-slash,
+    .page-heading p, .metric-label, .metric-label .icon, .metric-unit, .metric-note, .metric-card p,
+    .panel-header p, .business-card p, .business-empty, .business-empty p, .business-dialog p,
+    .business-metric span, .card-meta, .row-secondary, .step-kind, .account-note, .select-label,
+    .sync-pair small, .record-values span, .case-timeline time, .case-timeline small, .case-facts dt,
+    .workflow-node small, .builder-help p, .document-intro p, .partner-intro p, .partner-request p,
+    .partner-document p, .dialog-header p, .setting-row p, .settings-footer, .guide-steps p,
+    .sink-fieldset legend span, .upload-zone, .upload-zone input, .upload-zone > span,
+    .platform-banner p, .pipeline-item span, .pipeline-item small, .ledger-footnote,
+    .attachment-card p, .lab-scope p, .lab-placeholder p, .lab-check summary, .section-empty p,
+    .section-empty > .icon, .mode-label, .canvas-caption, .canvas-footer, .node div > span,
+    .engine-node > span, .pipeline-status > div > span:last-child, .chart-legend, .chart-bottom,
+    .chart-empty > span, .chart-empty > .icon, .event p, .event time, .activity-empty,
+    .activity-empty p, .destination-card-heading p, .destination-card > p, .destination-card-stats span,
+    .mono, .footer-slash, .page-footer) { color: var(--muted); }
+  & .footnote { color: var(--muted) !important; }
+  & :is(#workflow-step-count, #delivery-summary, #replay-form p) { color: var(--muted); }
+  & :is(.business-empty h3, .delivery-id, .destination-name, .pipeline-item strong, .record-values strong,
+    .pipeline-status strong, .chart-empty strong, .breadcrumb strong, .text-button:hover) { color: var(--text); }
+  & :is(.nav-link, .icon-button, .field-label, .binding-row > label,
+    .dependency-fields legend, td) { color: #c7d5d6; }
+  & :is(#theme-toggle, #sidebar-toggle) { color: var(--text); }
+  & :is(.nav-link:hover, .profile:hover, .icon-button:hover, tbody tr:hover,
+    .pipeline-item:hover, .empty-icon) { background: var(--raised); color: var(--text); }
+  & .nav-link.active { background: var(--green-bg); color: var(--green); }
+  & :is(.nav-count, .count-label, .destination-node .node-format, .format-tag,
+    .badge-neutral, .business-state, .delivery-state) {
+    background: var(--raised); color: #c8d5d8; border-color: var(--outline);
+  }
+  & :is(.profile-avatar, .small-avatar, .connection-pill, .badge-success, .state-succeeded,
+    .business-completed, .business-approved, .business-matched, .business-enabled,
+    .event > .event-icon, .source-color, .db-color, .success-empty-icon,
+    .node-drag-handle, .banner-icon, .lab-placeholder > span) {
+    background: var(--green-bg); color: var(--green); border-color: #345846;
+  }
+  & :is(.state-inflight, .state-retry, .business-running, .business-pending,
+    .business-applying, .business-queued, .rest-color, .workflow-node.kind-approval .node-drag-handle) {
+    background: var(--blue-bg); color: var(--blue); border-color: #344e6b;
+  }
+  & :is(.mq-color, .badge-warning, .event.warning > .event-icon, .state-uncertain,
+    .business-waiting_approval, .business-needs_review, .business-awaiting_review,
+    .business-waiting_document, .business-preview, .force-replay, .workflow-node.kind-condition .node-drag-handle) {
+    background: var(--amber-bg); color: var(--amber); border-color: #614e2f;
+  }
+  & :is(.grpc-color, .workflow-node.kind-document .node-drag-handle) {
+    background: var(--violet-bg); color: var(--violet); border-color: #57466a;
+  }
+  & :is(.connection-pill.offline, .event.error > .event-icon, .badge-error, .state-failed,
+    .business-failed, .business-uncertain, .business-attention, .business-rejected,
+    .platform-error, .form-error) {
+    background: var(--red-bg); color: var(--red); border-color: #684542;
+  }
+  & :is(.failure-number, #stop-button) { color: var(--amber); }
+  & :is(.danger-text, .check-failed) { color: var(--red); }
+  & :is(th, .dialog-footer, .builder-settings, .case-facts, .invoice-validation, .sync-values > div) {
+    background: var(--raised); border-color: var(--border);
+  }
+  & th { color: var(--muted); }
+  & :is(td, .dialog-header, .event, .chart-bottom, .ownership-list span, .pipeline-item,
+    .lab-check, .lab-placeholder, .dependency-fields, .sink-choice, .upload-zone, .empty-icon,
+    .engine-node-foot, .case-timeline, .node-indicator) { border-color: var(--border); }
+  & .topbar-divider { background: var(--border); }
+  & :is(.sync-conflict, .sync-conflicts > article) { background: #30291e; border-color: #675532; }
+  & :is(.button-secondary, .search-field) { background: var(--raised); border-color: var(--outline); color: var(--text); }
+  & .button-secondary:hover { background: #304044; }
+  & .button-primary { color: #10281e; }
+  & .button-primary:hover { background: #aff3d1; }
+  & :is(input, textarea, select, .field-label > input, .field-label > select, .field-label > textarea,
+    .builder-panel input, .builder-panel select, .builder-panel textarea, .ledger-filters select,
+    .business-dialog pre, .record-dialog pre, .attachment-card pre, .lab-results pre) {
+    background: var(--field); border-color: var(--outline); color: var(--text);
+  }
+  & :is(#delivery-json, #verify-result) { background: var(--field); border-color: var(--border); color: var(--text); }
+  & .search-field input { background: transparent; }
+  & ::placeholder { color: #91a4a7; }
+  & :is(.workflow-canvas, .topology) {
+    background-color: #10191b;
+    background-image: radial-gradient(#334549 1px, transparent 1px);
+    border-color: var(--border);
+  }
+  & .workflow-node {
+    background: var(--raised); border-color: #476058; box-shadow: 0 4px 12px #0003;
+  }
+  & .workflow-node.selected { border-color: var(--green); box-shadow: 0 0 0 4px #8cdeb619; }
+  & .workflow-edges path, & .topology-lines { stroke: #78b396; }
+  & .workflow-edges circle { fill: var(--green); }
+  & .panel-resizer::after { background: #729387; }
+  & .panel-resizer:hover::after { background: var(--green); }
+  & :is(.welcome-banner, .guide-intro, .platform-banner, .engine-node, .dialog-note,
+    .info-note, .sink-choice:has(input:checked)) {
+    background: #1b302b; border-color: #345149; color: #c5dfd1;
+  }
+  & .engine-node { box-shadow: 0 0 0 5px #1c292a, 0 0 0 6px #354945; }
+  & :is(.welcome-banner strong, .welcome-banner button, .guide-intro p, .welcome-banner > div > span,
+    .engine-node-foot, .live-tag, .welcome-banner button:hover) { color: #b1dbbf; }
+  & .chart-empty { background: transparent; }
+  & .chart-wrap text { fill: var(--muted); }
+  & .chart-wrap line { stroke: var(--border); }
+}

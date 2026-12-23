@@ -66,6 +66,11 @@ const assert = require('node:assert/strict');
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
   await page.getByRole('button', { name: 'Run sample pipeline', exact: false }).click();
   await page.waitForFunction(() => document.querySelector('#metric-success').textContent.includes('40'), { timeout: 20000 });
+  await page.click('#batch-events');
+  await page.locator('#ws-events .ws-row').first().click();
+  await page.waitForSelector('#business-dialog [data-inspect-delivery]');
+  await page.click('#business-dialog [data-run]');
+  await page.waitForSelector('#page-overview:not([hidden])');
   await page.setViewportSize({ width: 390, height: 844 });
   for (const hash of ['ledger','connections','lab']) {
     await page.goto(base + '/#' + hash);
@@ -77,5 +82,5 @@ const assert = require('node:assert/strict');
   await page.screenshot({ path: 'docs/images/mobile-lab.png', fullPage: true });
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log(JSON.stringify({ok:true,eventId,checks:['publish','inspect','pipeline revision','real failure lab','integrity verification','legacy file demo','mobile overflow','browser errors','uncertain replay guard','operator reconciliation without resending']},null,2));
+  console.log(JSON.stringify({ok:true,eventId,checks:['publish','inspect','pipeline revision','real failure lab','integrity verification','durable file demo and event trace','mobile overflow','browser errors','uncertain replay guard','operator reconciliation without resending']},null,2));
 })().catch(error => { console.error(error); process.exit(1); });

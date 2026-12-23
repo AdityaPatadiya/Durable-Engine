@@ -5,12 +5,28 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from durable_engine.business.authenticity import Policy
 from durable_engine.business.documents import Invoice
 from durable_engine.business.models import Connection, SyncConfig, Workflow
+from durable_engine.business.partner_services import PartnerServices
+from durable_engine.business.payables import GoodsReceipt
 
 
 def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
-    for model in (Connection, Workflow, SyncConfig, Invoice):
+    from durable_engine.business.events import Subscription
+    from durable_engine.business.verification import Profile
+
+    for model in (
+        Connection,
+        Workflow,
+        SyncConfig,
+        GoodsReceipt,
+        PartnerServices,
+        Policy,
+        Invoice,
+        Profile,
+        Subscription,
+    ):
         schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
         schemas.update(schema.pop("$defs", {}))
         schemas[model.__name__] = schema
@@ -36,8 +52,9 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
         "DocumentReview": (
             ["version", "fields", "decision", "note"],
             {
+                "risk_acknowledged": {"type": "boolean"},
                 "version": {"type": "integer"},
-                "fields": {"$ref": "#/components/schemas/Invoice"},
+                "fields": {"type": "object"},
                 "decision": {"enum": ["approve", "reject"]},
                 "note": {"type": "string", "minLength": 1},
             },
@@ -90,6 +107,21 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
                 "409": {"description": "State or version changed"},
             },
         }
+        if method == "get":
+            for name in {
+                "/explorer": ["source", "state", "q", "before"],
+                "/activity": ["kind", "offset"],
+                "/goods-receipts": ["po_number"],
+                "/documents/{id}/versions": ["baseline"],
+            }.get(path, []):
+                operation["parameters"].append(
+                    {
+                        "name": name,
+                        "in": "query",
+                        "required": name == "po_number",
+                        "schema": {"type": "integer" if name in {"before", "offset"} else "string"},
+                    }
+                )
         if body:
             operation["requestBody"] = {
                 "required": True,
@@ -99,7 +131,57 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
             }
         paths.setdefault("/v1/business" + path, {})[method] = operation
 
+    schemas["Callback"] = {"type": "object"}
+    schemas["FileImport"] = {
+        "type": "object",
+        "required": ["pipeline", "format", "content"],
+        "properties": {
+            key: {"type": "string"}
+            for key in ("pipeline", "format", "content", "columns", "event_type")
+        },
+    }
+    route("/subscriptions/{id}", "put", "Save an event subscription", "Subscription")
+    route("/verification-profiles/{id}", "put", "Save a verification profile", "Profile")
+    route("/routes/{id}/retry", "post", "Retry a failed route")
+    route("/runs/{id}/steps/{step}/callback", "post", "Complete a callback", "Callback")
+    schemas["GSTLookup"] = {
+        "type": "object",
+        "required": ["partner_id"],
+        "properties": {"partner_id": {"type": "string"}},
+    }
+    schemas["MailRetry"] = {
+        "type": "object",
+        "properties": {"accept_duplicate": {"type": "boolean"}},
+    }
+    route("/partner-services", "get", "Inspect partner settings, email activity and GST checks")
+    route(
+        "/partner-services", "post", "Save partner routing and GST requirements", "PartnerServices"
+    )
+    route("/partner-services/gst", "post", "Refresh supplier GST registration", "GSTLookup")
+    route("/partner-services/check", "post", "Poll the configured IMAP inbox")
+    route("/partner-services/mail/{id}/retry", "post", "Retry a decision email", "MailRetry")
+    route("/partner-services/import", "post", "Import a saved email")
+    paths["/v1/business/partner-services/import"]["post"]["requestBody"] = {
+        "required": True,
+        "content": {"message/rfc822": {"schema": {"type": "string", "format": "binary"}}},
+    }
+    route("/imports", "post", "Import a text file", "FileImport")
+    schemas["Attachment"] = {
+        "type": "object",
+        "required": ["partner_id"],
+        "properties": {"partner_id": {"type": "string"}},
+    }
+    route("/attachments/{id}", "post", "Enable source application feedback", "Attachment")
+    schemas["Tour"] = {"type": "object", "properties": {"kind": {"enum": ["shipment", "security"]}}}
+    route("/tour", "post", "Start an isolated demonstration", "Tour")
+    route("/examples/install", "post", "Install local incident and shipment examples")
     for path in (
+        "workspace",
+        "activity",
+        "explorer",
+        "explorer/{id}",
+        "tour",
+        "routing",
         "me",
         "status",
         "templates",
@@ -109,6 +191,7 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
         "cases",
         "cases/{id}",
         "documents",
+        "document-issuers",
         "documents/{id}",
         "purchase-orders",
         "sync-runs/{id}",
@@ -169,6 +252,19 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
             "items": {"type": "array", "items": {"$ref": "#/components/schemas/Item"}},
         },
     }
+    schemas["VoidReceipt"] = {
+        "type": "object",
+        "required": ["reason"],
+        "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 1000}},
+    }
+    route("/goods-receipts", "get", "View quantities received by purchase order")
+    route("/goods-receipts", "post", "Record accepted goods", "GoodsReceipt")
+    paths["/v1/business/goods-receipts"]["post"]["responses"]["201"] = {
+        "description": "Receipt created"
+    }
+    route("/goods-receipts/{id}/void", "post", "Void an unbilled receipt", "VoidReceipt")
+    route("/document-issuers", "post", "Register or rotate a partner signing certificate", "Policy")
+    route("/documents/{id}/versions", "get", "Compare submissions and reviewer edits")
     route("/purchase-orders", "post", "Create an immutable purchase order", "PurchaseOrder")
     route(
         "/applications/{id}/records/{collection}", "get", "Read versioned local application records"

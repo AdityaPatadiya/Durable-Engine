@@ -19,3 +19,4 @@ Project_Informations.txt
 # Local business workspace previews, extracted documents and browser evidence
 /output/business-*
 /.env.business
+/.env.partner-services

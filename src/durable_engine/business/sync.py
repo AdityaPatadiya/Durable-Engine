@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any
 
-from durable_engine.business.connectors import Actions, prepare
+from durable_engine.business.connectors import ActionResult, Actions, prepare
 from durable_engine.business.models import SyncConfig
 from durable_engine.business.store import BusinessStore, create_case, definition, timeline
 from durable_engine.durable.models import canonical, digest
@@ -177,6 +177,36 @@ class SyncRunner:
         self.actions = actions
         self.stop_event = stop_event
 
+    async def write(
+        self, connection: dict[str, Any], request: dict[str, Any], key: str, case_id: str = ""
+    ) -> ActionResult:
+        from durable_engine.business.events import emit
+        from durable_engine.business.execution import queue_action
+
+        with self.store.journal.transaction() as db:
+            accepted = queue_action(self.store, db, connection, request, key)
+            identifier = accepted["deliveries"][0]["id"]
+            if not accepted["duplicate"]:
+                emit(
+                    db,
+                    "sync.queued",
+                    {"delivery_id": identifier, "connection": connection["id"]},
+                    case_id,
+                    identifier="ingress:" + str(accepted["event_seq"]),
+                )
+        async with asyncio.timeout(75):
+            while True:
+                with self.store.journal.lock:
+                    row = self.store.journal.db.execute(
+                        "SELECT state,error FROM deliveries WHERE id=?", (identifier,)
+                    ).fetchone()
+                if row["state"] in {"failed", "uncertain", "succeeded"}:
+                    return ActionResult(
+                        "completed" if row["state"] == "succeeded" else row["state"],
+                        error=row["error"] or "",
+                    )
+                await asyncio.sleep(0.05)
+
     async def read(
         self, connection: dict[str, Any], collection: str, key: str
     ) -> list[dict[str, Any]]:
@@ -318,7 +348,7 @@ class SyncRunner:
                     "expected_version": item["expected_version"],
                 },
             )
-            result = await self.actions.execute(
+            result = await self.write(
                 connection, request, digest(job["id"] + ":" + side + ":" + item["key"])
             )
             if result.state != "completed":
@@ -391,8 +421,8 @@ class SyncRunner:
                     "expected_version": pair[target]["version"],
                 },
             )
-            result = await self.actions.execute(
-                config[target + "_snapshot"], request, "conflict:" + identifier
+            result = await self.write(
+                config[target + "_snapshot"], request, "conflict:" + identifier, row["case_id"]
             )
             if result.state != "completed":
                 raise ConflictError(result.error)

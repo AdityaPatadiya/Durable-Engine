@@ -6,6 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential libxml2-dev libxslt1-dev && \
     rm -rf /var/lib/apt/lists/*
 
+COPY src/durable_engine/business/invoice_ai.py /tmp/invoice_ai.py
+RUN DURABLE_MODEL_DIR=/opt/durable/minilm python /tmp/invoice_ai.py --install
+
 COPY pyproject.toml README.md ./
 COPY src/ src/
 
@@ -23,6 +26,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 COPY --from=builder /app/src /app/src
+COPY --from=builder /opt/durable/minilm /opt/durable/minilm
+ENV DURABLE_MODEL_DIR=/opt/durable/minilm
 COPY config/ config/
 COPY samples/ samples/
 

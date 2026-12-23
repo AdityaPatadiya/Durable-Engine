@@ -66,6 +66,7 @@ def worker(
         delivery_worker = Worker(journal, concurrency, fault_after_send=lab_crash_after_send)
         business_worker = BusinessRunner(BusinessStore(journal))
         business_task = asyncio.create_task(business_worker.run())
+        deliveries = asyncio.create_task(delivery_worker.run())
 
         def stop() -> None:
             delivery_worker.stop()
@@ -76,27 +77,53 @@ def worker(
         try:
             if drain:
                 async with asyncio.timeout(timeout):
-                    result = await delivery_worker.drain(timeout)
                     while True:
+                        if deliveries.done():
+                            await deliveries
                         if business_task.done():
                             await business_task
                         with journal.lock:
                             pending = journal.db.execute(
-                                "SELECT COUNT(*) FROM workflow_runs WHERE state='running'"
+                                "SELECT COUNT(*) FROM deliveries WHERE state IN "
+                                "('pending','inflight','retry')"
+                            ).fetchone()[0]
+                            pending += journal.db.execute(
+                                "SELECT COUNT(*) FROM event_routes WHERE state='pending'"
+                            ).fetchone()[0]
+                            pending += journal.db.execute(
+                                "SELECT COUNT(*) FROM workflow_steps s JOIN workflow_runs r "
+                                "ON r.id=s.run_id "
+                                "WHERE s.state IN "
+                                "('running','waiting_delivery','waiting_timer') OR "
+                                "(s.state='pending' AND (r.state!='rejected' OR "
+                                "s.kind='compensation') AND NOT EXISTS "
+                                "(SELECT 1 FROM json_each(s.node,'$.depends_on') dep JOIN "
+                                "workflow_steps p "
+                                "ON p.run_id=s.run_id AND p.id=dep.value WHERE p.state NOT IN "
+                                "('completed','skipped') "
+                                "AND NOT (s.kind='compensation' AND p.state IN "
+                                "('failed','rejected')))) OR "
+                                "(s.state='waiting_child' AND EXISTS (SELECT 1 FROM "
+                                "child_runs c JOIN workflow_runs x "
+                                "ON c.child=x.id WHERE c.run_id=s.run_id AND c.step=s.id AND "
+                                "x.state IN ('completed','rejected')))"
                             ).fetchone()[0]
                             pending += journal.db.execute(
                                 "SELECT COUNT(*) FROM sync_runs "
                                 "WHERE state IN ('queued','running','applying')"
                             ).fetchone()[0]
+                            pending += journal.db.execute(
+                                "SELECT COUNT(*) FROM file_runs WHERE finished IS NULL"
+                            ).fetchone()[0]
                         if not pending:
                             break
                         await asyncio.sleep(0.1)
-                    click.echo(json.dumps(result, indent=2))
+                    click.echo(json.dumps(journal.summary(), indent=2))
             else:
-                await asyncio.gather(delivery_worker.run(), business_task)
+                await asyncio.gather(deliveries, business_task)
         finally:
             stop()
-            await asyncio.gather(business_task, return_exceptions=True)
+            await asyncio.gather(deliveries, business_task, return_exceptions=True)
 
     try:
         asyncio.run(run())
@@ -134,15 +161,33 @@ def pipeline(config: Path, data_dir: Path) -> None:
 @click.option(
     "--data-dir", default=DEFAULT_JOURNAL, type=click.Path(path_type=Path), show_default=True
 )
-@click.option("--format", "file_type", type=click.Choice(["auto", "csv", "jsonl"]), default="auto")
-def ingest(path: Path, pipeline_id: str, data_dir: Path, file_type: str) -> None:
+@click.option(
+    "--format",
+    "file_type",
+    type=click.Choice(["auto", "csv", "jsonl", "fixed_width"]),
+    default="auto",
+)
+@click.option("--columns", default="", help="Fixed widths, e.g. sku:12,quantity:4")
+@click.option("--event-type", default="file.record")
+def ingest(
+    path: Path, pipeline_id: str, data_dir: Path, file_type: str, columns: str, event_type: str
+) -> None:
     """Persist a streaming file import with resumable, content-based checkpoints."""
+    from durable_engine.business.store import BusinessStore
     from durable_engine.durable.bridges import ingest_file
     from durable_engine.durable.store import Journal
 
     journal = Journal(data_dir)
     try:
-        click.echo(json.dumps(ingest_file(journal, pipeline_id, path, file_type), indent=2))
+        BusinessStore(journal)
+        click.echo(
+            json.dumps(
+                ingest_file(
+                    journal, pipeline_id, path, file_type, columns=columns, event_type=event_type
+                ),
+                indent=2,
+            )
+        )
     finally:
         journal.close()
 

@@ -23,6 +23,15 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from durable_engine.business import (
+    authenticity,
+    invoice_ai,
+    mail,
+    partner_services,
+    payables,
+    screening,
+    verification,
+)
 from durable_engine.business.store import BusinessStore, timeline
 from durable_engine.durable.rules import bounded_json
 from durable_engine.durable.store import ConflictError
@@ -40,6 +49,7 @@ class Invoice(BaseModel):
     invoice_number: str = Field(min_length=1, max_length=100)
     po_number: str = Field(min_length=1, max_length=100)
     supplier_id: str = Field(min_length=1, max_length=100)
+    supplier_gstin: str = Field(default="", max_length=32)
     currency: str = Field(pattern=r"^[A-Z]{3}$")
     total: Decimal = Field(gt=0, le=1000000000)
     date: str = ""
@@ -64,6 +74,7 @@ def parse_text(text: str) -> dict[str, Any]:
         "invoice_number": r"invoice\s*(?:number|no\.?|#)",
         "po_number": r"(?:purchase\s*order|po)\s*(?:number|no\.?|#)?",
         "supplier_id": r"supplier(?:\s*id)?",
+        "supplier_gstin": r"(?:(?:supplier|seller|vendor)\s*)?gstin",
         "currency": r"currency",
         "total": r"(?:grand\s*)?total",
         "date": r"(?:invoice\s*)?date",
@@ -73,8 +84,8 @@ def parse_text(text: str) -> dict[str, Any]:
         if found:
             fields[key] = found.group(1).strip()
     if "total" in fields:
-        with contextlib.suppress(InvalidOperation):
-            fields["total"] = money(fields["total"])
+        with contextlib.suppress(InvalidOperation, ValueError):
+            fields["total"] = money(invoice_ai.amount(fields["total"]))
     items = []
     for line in text.splitlines():
         parts = [part.strip() for part in re.split(r"\s*\|\s*|\t|,", line)]
@@ -91,22 +102,32 @@ def parse_text(text: str) -> dict[str, Any]:
     return fields
 
 
-def extract_file(path: Path, extension: str) -> dict[str, Any]:
+def extract_file(path: Path, extension: str, invoice: bool = True) -> dict[str, Any]:
+    ai: dict[str, Any] = {"state": "standard", "suggestions": []}
     raw_text = ""
     method = "structured"
+    layout = ""
     if extension == ".json":
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            raise ValueError("Invoice JSON must be an object")
+            raise ValueError("Document JSON must be an object")
         raw_text = json.dumps(data, indent=2)[:65536]
     elif extension == ".csv":
         rows = list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8-sig"))))
         if not rows or len(rows) > 100:
             raise ValueError("Invoice CSV needs 1–100 line items")
+        if len(rows) == 1 and "invoice_number" not in rows[0]:
+            return {
+                "fields": rows[0],
+                "raw_text": path.read_text(encoding="utf-8-sig")[:65536],
+                "method": method,
+            }
         data = {
             key: rows[0].get(key, "")
             for key in ("invoice_number", "po_number", "supplier_id", "currency", "total", "date")
         }
+        if rows[0].get("supplier_gstin") or rows[0].get("gstin"):
+            data["supplier_gstin"] = rows[0].get("supplier_gstin") or rows[0]["gstin"]
         data["items"] = [
             {"sku": r["sku"], "quantity": int(r["quantity"]), "unit_price": money(r["unit_price"])}
             for r in rows
@@ -121,13 +142,26 @@ def extract_file(path: Path, extension: str) -> dict[str, Any]:
             if reader.is_encrypted:
                 raise ValueError("Encrypted PDFs must be unlocked before upload")
             if len(reader.pages) > 20:
-                raise ValueError("PDF invoices are limited to 20 pages")
+                raise ValueError("PDF documents are limited to 20 pages")
             pieces = []
             for page in reader.pages:
                 pieces.append((page.extract_text() or "")[:65536])
                 if sum(map(len, pieces)) > 65536:
                     break
             raw_text = "\n".join(pieces)[:65536]
+            if invoice and raw_text.strip() and not parse_text(raw_text)["items"]:
+                # Visually aligned columns may be separate PDF text objects.
+                # Preserve the standard text if layout extraction fails.
+                with contextlib.suppress(Exception):
+                    layout = "\n".join(
+                        (
+                            page.extract_text(
+                                extraction_mode="layout", layout_mode_space_vertically=False
+                            )
+                            or ""
+                        )[:65536]
+                        for page in reader.pages
+                    )[:65536]
             if not raw_text.strip():
                 if not shutil.which("pdftoppm") or not shutil.which("tesseract"):
                     raise ValueError(
@@ -171,24 +205,41 @@ def extract_file(path: Path, extension: str) -> dict[str, Any]:
         else:
             raw_text = path.read_text(encoding="utf-8-sig")[:65536]
         data = parse_text(raw_text)
+        if invoice and not all(
+            data.get(k)
+            for k in ("invoice_number", "po_number", "supplier_id", "currency", "total", "items")
+        ):
+            try:
+                proposed = dict(data)
+                ai = invoice_ai.understand(raw_text, proposed, layout)
+                data = proposed
+            except Exception:
+                # Keep the deterministic extraction if the optional model cannot run.
+                ai = {"state": "failed", "suggestions": []}
     bounded_json(data, 128 * 1024)
-    return {"fields": data, "raw_text": raw_text, "method": method}
+    return {"fields": data, "raw_text": raw_text, "method": method, "ai": ai}
 
 
-def extract_bounded(path: Path, extension: str) -> dict[str, Any]:
+def extract_bounded(path: Path, extension: str, invoice: bool = True) -> dict[str, Any]:
     try:
         process = subprocess.run(
             [
                 sys.executable,
                 "-m",
                 "durable_engine.business.documents",
-                "--extract",
+                "--extract" if invoice else "--general",
                 str(path),
                 extension,
             ],
             capture_output=True,
             timeout=40,
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+            env={
+                **os.environ,
+                "OMP_THREAD_LIMIT": "1",
+                "OMP_NUM_THREADS": "1",
+                "OPENBLAS_NUM_THREADS": "1",
+                "TOKENIZERS_PARALLELISM": "false",
+            },
         )
         if process.returncode or len(process.stdout) > 256 * 1024:
             raise ValueError("Document extraction could not complete within its limits")
@@ -200,7 +251,13 @@ def extract_bounded(path: Path, extension: str) -> dict[str, Any]:
         return {"fields": {}, "raw_text": "", "method": "manual-review", "error": str(exc)[:500]}
 
 
-def match_invoice(data: dict[str, Any], po: dict[str, Any] | None, partner: str) -> dict[str, Any]:
+def match_invoice(
+    data: dict[str, Any],
+    po: dict[str, Any] | None,
+    partner: str,
+    *,
+    receiving_db: sqlite3.Connection | None = None,
+) -> dict[str, Any]:
     errors = []
     try:
         invoice = Invoice.model_validate(data)
@@ -209,7 +266,7 @@ def match_invoice(data: dict[str, Any], po: dict[str, Any] | None, partner: str)
     if invoice.supplier_id != partner:
         errors.append("Supplier does not match the submitting partner")
     line_total = sum((item.unit_price * item.quantity for item in invoice.items), Decimal(0))
-    if abs(line_total - invoice.total) > Decimal(".01"):
+    if line_total != invoice.total:
         errors.append("Invoice total does not equal the line-item total")
     if po is None:
         errors.append("Purchase order was not found")
@@ -218,7 +275,7 @@ def match_invoice(data: dict[str, Any], po: dict[str, Any] | None, partner: str)
             errors.append("Purchase order belongs to another partner")
         if invoice.currency != po["currency"]:
             errors.append("Currency does not match the purchase order")
-        if abs(invoice.total - Decimal(str(po["total"]))) > Decimal(".01"):
+        if invoice.total != Decimal(str(po["total"])):
             errors.append("Amount does not match the purchase order")
         expected = {
             item["sku"]: (int(item["quantity"]), Decimal(str(item["unit_price"])))
@@ -227,7 +284,7 @@ def match_invoice(data: dict[str, Any], po: dict[str, Any] | None, partner: str)
         actual = {item.sku: (item.quantity, item.unit_price) for item in invoice.items}
         if expected != actual:
             errors.append("SKU, quantity or unit price does not match the purchase order")
-    return {
+    report: dict[str, Any] = {
         "valid": not errors,
         "errors": errors,
         "matched_po": invoice.po_number,
@@ -235,6 +292,10 @@ def match_invoice(data: dict[str, Any], po: dict[str, Any] | None, partner: str)
         "line_total": money(line_total),
         "extraction_requires_human_review": True,
     }
+    if receiving_db is not None and po and po["partner_id"] == partner:
+        payables.match(receiving_db, po, invoice, report)
+        report["valid"] = not errors
+    return report
 
 
 def po_for(db: sqlite3.Connection, number: str) -> dict[str, Any] | None:
@@ -262,10 +323,10 @@ def insert_po(db: sqlite3.Connection, body: dict[str, Any], actor: str) -> dict[
             "items": body["items"],
         }
     )
-    if abs(
+    if (
         sum((item.unit_price * item.quantity for item in validated.items), Decimal(0))
-        - validated.total
-    ) > Decimal(".01"):
+        != validated.total
+    ):
         raise ValueError("Purchase-order total must equal its line items")
     result = {
         "id": validated.po_number,
@@ -298,8 +359,17 @@ def intake(
     partner: str,
     request_id: str,
     actor: str,
+    *,
+    mail_source: tuple[str, str, str] | None = None,
 ) -> dict[str, Any]:
-    extraction = extract_bounded(path, Path(filename).suffix.lower())
+    extension = Path(filename).suffix.lower()
+    with store.journal.lock:
+        profile, _ = verification.requested(store.journal.db, request_id)
+    extraction = extract_bounded(path, extension, profile["id"] == "invoice")
+    signature = authenticity.inspect_file(path, extension)
+    if profile["id"] == "invoice":
+        partner_services.refresh(store.journal, partner)
+    file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
     identifier = uuid.uuid4().hex
     now = time.time()
     try:
@@ -309,6 +379,7 @@ def intake(
                 raise KeyError("Case not found")
             if case["partner_id"] != partner:
                 raise PermissionError("Document partner does not match the case")
+            request = None
             if request_id:
                 request = db.execute(
                     "SELECT * FROM document_requests WHERE id=?", (request_id,)
@@ -320,11 +391,25 @@ def intake(
             total = db.execute("SELECT COALESCE(SUM(size),0) FROM documents").fetchone()[0]
             if total + path.stat().st_size > 100 * 1024 * 1024:
                 raise ConflictError("Workspace document quota reached")
-            data = extraction["fields"]
-            validation = match_invoice(data, po_for(db, str(data.get("po_number", ""))), partner)
+            config, reference = verification.requested(db, request_id)
+            data = verification.extract(config, extraction)
+            validation = verification.verify(
+                db, config, data, partner, reference, file_hash=file_hash
+            )
             if extraction.get("error"):
+                validation["valid"] = False
                 validation["errors"].insert(0, extraction["error"])
             validation["method"] = extraction["method"]
+            screening.apply(
+                db,
+                validation,
+                data,
+                partner,
+                file_hash,
+                extraction["raw_text"],
+                signature,
+                extraction.get("ai"),
+            )
             db.execute(
                 "INSERT INTO documents(id,case_id,request_id,partner_id,filename,storage_name,"
                 "sha256,size,media_type,state,extracted,raw_text,validation,actor,created,updated) "
@@ -336,7 +421,7 @@ def intake(
                     partner,
                     filename,
                     path.name,
-                    hashlib.sha256(path.read_bytes()).hexdigest(),
+                    file_hash,
                     path.stat().st_size,
                     media_type,
                     bounded_json(data),
@@ -347,6 +432,20 @@ def intake(
                     now,
                 ),
             )
+            if mail_source:
+                mail.record(db, *mail_source, identifier, partner)
+                timeline(
+                    db,
+                    case_id,
+                    "document.email_received",
+                    {"document_id": identifier, "channel": mail_source[1]},
+                    actor,
+                )
+            payables.snapshot(
+                db, db.execute("SELECT * FROM documents WHERE id=?", (identifier,)).fetchone()
+            )
+            for state in ("uploaded", "extracted"):
+                verification.lifecycle(db, request, case_id, identifier, validation, state, data)
             timeline(
                 db,
                 case_id,
@@ -375,6 +474,15 @@ def get_document(store: BusinessStore, identifier: str) -> dict[str, Any]:
         return store.document_row(row)
 
 
+def check_archive(store: BusinessStore, row: sqlite3.Row) -> dict[str, Any] | None:
+    path = store.journal.directory / "documents" / row["storage_name"]
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
+        raise ValueError("Archived document missing or changed. Request a new submission.")
+    if "authenticity" not in json.loads(row["validation"]):
+        return authenticity.inspect_file(path, Path(row["filename"]).suffix.lower())
+    return None
+
+
 def review(
     store: BusinessStore,
     identifier: str,
@@ -383,9 +491,23 @@ def review(
     note: str,
     actor: str,
     version: int,
+    *,
+    role: str = "",
+    risk_acknowledged: bool = False,
 ) -> dict[str, Any]:
     if decision not in {"approve", "reject"} or not note.strip():
         raise ValueError("A decision and review note are required")
+    legacy_signature = None
+    if decision == "approve":
+        with store.journal.lock:
+            saved = store.journal.db.execute(
+                "SELECT * FROM documents WHERE id=?", (identifier,)
+            ).fetchone()
+        if not saved:
+            raise KeyError("Document not found")
+        legacy_signature = check_archive(store, saved)
+        if json.loads(saved["validation"]).get("profile", "invoice") == "invoice":
+            partner_services.refresh(store.journal, saved["partner_id"])
     with store.journal.transaction() as db:
         row = db.execute("SELECT * FROM documents WHERE id=?", (identifier,)).fetchone()
         if not row:
@@ -401,15 +523,39 @@ def review(
         )
         if request and request["state"] != "open":
             raise ConflictError("This request has already been fulfilled")
-        validation = match_invoice(
-            data, po_for(db, str(data.get("po_number", ""))), row["partner_id"]
+        config, reference = verification.requested(db, row["request_id"])
+        validation = verification.verify(
+            db,
+            config,
+            data,
+            row["partner_id"],
+            reference,
+            identifier=identifier,
+            file_hash=row["sha256"],
         )
-        if request and data.get("po_number") != request["po_number"]:
-            validation["valid"] = False
-            validation["errors"].append("Invoice does not match the requested purchase order")
+        validation["method"] = json.loads(row["validation"]).get("method", "manual-review")
+        screening.refresh(db, row, validation, data, legacy_signature)
         if decision == "approve" and not validation["valid"]:
             raise ValueError("; ".join(validation["errors"]))
+        if decision == "approve" and validation["risk"]["requires_acknowledgement"]:
+            if role not in {"admin", "manager"}:
+                raise PermissionError("High risk requires manager review")
+            if risk_acknowledged is not True:
+                raise ValueError("Acknowledge the high risk signals and record your checks")
+            validation["risk"]["acknowledged_by"] = actor
+            timeline(
+                db,
+                row["case_id"],
+                "document.risk_acknowledged",
+                {"document_id": identifier, "note": note, "risk": validation["risk"]},
+                actor,
+            )
         state = "approved" if decision == "approve" else "rejected"
+        if config["id"] == "invoice" and state == "approved":
+            db.execute(
+                "UPDATE document_submissions SET invoice_key=?,po_number=? WHERE document_id=?",
+                (payables.invoice_key(data.get("invoice_number")), data["po_number"], identifier),
+            )
         db.execute(
             (
                 "UPDATE documents SET state=?,extracted=?,validation=?,note=?,version=version"
@@ -431,7 +577,25 @@ def review(
             {"document_id": identifier, "note": note[:2000], "fields": data},
             actor,
         )
+        mail.enqueue(db, row, state, request["po_number"] if request else "")
+        verification.lifecycle(db, request, row["case_id"], identifier, validation, state, data)
         if decision == "approve" and request:
+            # Only one submission can fulfill a request. Retire other pending copies
+            # so they cannot hold unrelated invoices in the duplicate queue.
+            retired = db.execute(
+                """UPDATE documents SET state='superseded',
+                version=version+1,updated=?,note='Another submission fulfilled this request'
+                WHERE request_id=? AND state='needs_review' RETURNING id""",
+                (time.time(), request["id"]),
+            ).fetchall()
+            for item in retired:
+                timeline(
+                    db,
+                    row["case_id"],
+                    "document.superseded",
+                    {"document_id": item["id"], "approved_document_id": identifier},
+                    actor,
+                )
             db.execute(
                 "UPDATE document_requests SET state='fulfilled' WHERE id=?", (request["id"],)
             )
@@ -440,7 +604,7 @@ def review(
                 (request["run_id"], request["node_id"]),
             ).fetchone()
             store.finish_in(
-                db, step, "completed", {"document_id": identifier, **data, "validation": validation}
+                db, step, "completed", {**data, "document_id": identifier, "validation": validation}
             )
     return get_document(store, identifier)
 
@@ -509,12 +673,12 @@ def sample_pdf(po: dict[str, Any], example: dict[str, str]) -> bytes:
 if __name__ == "__main__":
     import resource
 
-    resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_AS, (1024**3,) * 2)
     resource.setrlimit(resource.RLIMIT_CPU, (15, 15))
     try:
-        if len(sys.argv) != 4 or sys.argv[1] != "--extract":
+        if len(sys.argv) != 4 or sys.argv[1] not in {"--extract", "--general"}:
             raise ValueError("Invalid extractor invocation")
-        result = extract_file(Path(sys.argv[2]), sys.argv[3])
+        result = extract_file(Path(sys.argv[2]), sys.argv[3], sys.argv[1] == "--extract")
     except Exception as exc:
         result = {"error": f"{type(exc).__name__}: {str(exc)[:400]}"}
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

@@ -54,6 +54,16 @@
       }
     ]
   },
+  "example_receipt": {
+    "id": "GRN-AMD-260841",
+    "po_number": "PO-AMD-260841",
+    "partner_id": "supplier-a",
+    "note": "Fictional warehouse receipt for the starter invoice",
+    "items": [
+      {"sku": "BC-2D-4500", "quantity": 1},
+      {"sku": "STN-BC-45", "quantity": 4}
+    ]
+  },
   "invoice_number": "AT-26-4178",
   "supplier_name": "Aravalli Tracking Supplies"
 }

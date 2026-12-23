@@ -11,7 +11,9 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from durable_engine.business import authenticity, events, mail, partner_services, payables
 from durable_engine.business.models import Connection, Workflow
+from durable_engine.durable import files
 from durable_engine.durable.models import canonical, digest
 from durable_engine.durable.rules import assign, bind, bounded_json, lookup
 from durable_engine.durable.store import ConflictError, Journal
@@ -100,6 +102,11 @@ def definition(db: sqlite3.Connection, kind: str, identifier: str) -> dict[str, 
 def timeline(
     db: sqlite3.Connection, case_id: str, kind: str, body: dict[str, Any], actor: str = "engine"
 ) -> None:
+    if len(canonical(body).encode()) > 120 * 1024:
+        body = {
+            k: v for k, v in body.items() if k in ("run_id", "step", "document_id", "name", "error")
+        }
+        body["summary"] = "See the original record for full details"
     db.execute(
         "INSERT INTO case_events(case_id,kind,actor,body,created) VALUES(?,?,?,?,?)",
         (case_id, kind, actor, bounded_json(body, 128 * 1024), time.time()),
@@ -151,6 +158,9 @@ def start_run(
     actor: str = "operator",
     case_id: str | None = None,
     event: dict[str, Any] | None = None,
+    *,
+    parent: str = "",
+    parent_run: str = "",
 ) -> dict[str, Any]:
     old = db.execute(
         "SELECT * FROM workflow_runs WHERE workflow=? AND request_key=?",
@@ -217,12 +227,21 @@ def start_run(
             now,
         ),
     )
+    path = events.extend(events.lineage(db, parent, parent_run), "workflow:" + workflow.id)
+    db.execute("INSERT INTO run_causes VALUES(?,?,?)", (identifier, parent, canonical(path)))
+    events.emit(
+        db, "workflow.started", {"workflow": workflow.id, "run_id": identifier}, case_id, identifier
+    )
     for node in workflow.steps:
-        connection = {}
-        if node.kind == "action":
+        connection: dict[str, Any] = {}
+        if node.kind in {"action", "compensation"}:
             connection = definition(db, "connection", node.connection)
             if not connection["enabled"]:
                 raise ConflictError(f"Application is disabled: {node.connection}")
+        if node.kind in {"verification", "document"}:
+            from durable_engine.business.verification import profile
+
+            connection = profile(db, node.profile)
         db.execute(
             (
                 "INSERT INTO workflow_steps(run_id,id,name,kind,node,connection,state,availab"
@@ -233,7 +252,7 @@ def start_run(
                 node.id,
                 node.name,
                 node.kind,
-                node.model_dump_json(),
+                node.model_dump_json(by_alias=True),
                 bounded_json(connection),
                 "pending",
                 now,
@@ -252,9 +271,31 @@ def start_run(
 
 
 def enqueue_triggers(
-    db: sqlite3.Connection, pipeline: str, event_seq: int, event: dict[str, Any]
+    db: sqlite3.Connection,
+    pipeline: str,
+    event_seq: int,
+    event: dict[str, Any],
+    *,
+    parent: str = "",
+    case_id: str = "",
 ) -> list[dict[str, Any]]:
     if not db.execute("SELECT name FROM sqlite_master WHERE name='definitions'").fetchone():
+        return []
+    identity = "ingress:" + str(event_seq)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='event_outbox'").fetchone():
+        if pipeline == "internal":
+            raise ValueError("The internal event stream is reserved")
+        events.emit(
+            db,
+            event["type"],
+            event["data"],
+            case_id,
+            source=pipeline,
+            identifier=identity,
+            parent=parent,
+            envelope=event,
+        )
+    else:
         return []
     rows = db.execute(
         "SELECT d.* FROM definitions d JOIN (SELECT id,MAX(revision) r FROM definitions "
@@ -280,10 +321,14 @@ def enqueue_triggers(
                 db,
                 {**body, "revision": row["revision"]},
                 event["data"],
-                f"event:{event_seq}",
+                identity,
                 event=event,
+                parent=identity,
+                case_id=case_id or None,
             )
         )
+    if result and not case_id:
+        db.execute("UPDATE event_outbox SET case_id=? WHERE id=?", (result[0]["case_id"], identity))
     return result
 
 
@@ -291,9 +336,18 @@ class BusinessStore:
     def __init__(self, journal: Journal):
         self.journal = journal
         with journal.transaction() as db:
-            for statement in SCHEMA.split(";"):
+            for statement in (
+                SCHEMA
+                + events.SCHEMA
+                + files.SCHEMA
+                + payables.SCHEMA
+                + authenticity.SCHEMA
+                + mail.SCHEMA
+                + partner_services.SCHEMA
+            ).split(";"):
                 if statement.strip():
                     db.execute(statement)
+            payables.migrate(db)
             version = db.execute("SELECT value FROM business_meta WHERE key='version'").fetchone()
             if version and version[0] != "1":
                 raise RuntimeError("Unsupported business schema")
@@ -311,7 +365,20 @@ class BusinessStore:
         with self.journal.transaction() as db:
             if kind == "workflow":
                 for step in model.steps:
-                    if step.kind == "action":
+                    if step.kind in {"document", "verification"}:
+                        from durable_engine.business.verification import profile
+
+                        profile(db, step.profile)
+                    if step.kind == "subworkflow":
+                        definition(db, "workflow", step.workflow)
+                    if (
+                        step.kind == "fanout"
+                        and not db.execute(
+                            "SELECT 1 FROM pipelines WHERE id=?", (step.pipeline,)
+                        ).fetchone()
+                    ):
+                        raise ValueError("Unknown fan-out pipeline")
+                    if step.kind in {"action", "compensation"}:
                         connection = definition(db, "connection", step.connection)
                         from durable_engine.business.connectors import operations_for
 
@@ -380,6 +447,7 @@ class BusinessStore:
         return {
             "input": json.loads(run["current_input"]),
             "original_input": json.loads(run["input"]),
+            "run": {"id": run_id, "workflow": run["workflow"]},
             "event": json.loads(run["event"]),
             "steps": steps,
             "case": dict(case),
@@ -396,6 +464,19 @@ class BusinessStore:
             state = "attention"
         elif states <= {"completed", "skipped"}:
             state = "completed"
+        elif (
+            "waiting_child" in states
+            and db.execute(
+                "SELECT 1 FROM child_runs c JOIN workflow_runs r ON c.child=r.id WHERE "
+                "c.run_id=? AND r.state='attention'",
+                (run_id,),
+            ).fetchone()
+        ):
+            state = "attention"
+        elif "waiting_callback" in states:
+            state = "waiting_callback"
+        elif "waiting_timer" in states:
+            state = "waiting_timer"
         elif "waiting_document" in states:
             state = "waiting_document"
         elif "waiting_approval" in states:
@@ -417,6 +498,8 @@ class BusinessStore:
                 for s in (
                     "attention",
                     "waiting_document",
+                    "waiting_callback",
+                    "waiting_timer",
                     "waiting_approval",
                     "running",
                     "rejected",
@@ -431,10 +514,28 @@ class BusinessStore:
         )
         if run["state"] != state:
             timeline(db, run["case_id"], "workflow." + state, {"run_id": run_id})
+            events.emit(
+                db,
+                "workflow." + state,
+                {"run_id": run_id, "workflow": run["workflow"]},
+                run["case_id"],
+                run_id,
+            )
 
-    def claim(self, owner: str) -> dict[str, Any] | None:
+            owner = db.execute("SELECT run_id FROM child_runs WHERE child=?", (run_id,)).fetchone()
+            if owner:
+                self.refresh(db, owner[0])
+
+    def advance(self) -> None:
+        from durable_engine.business import execution
+        from durable_engine.durable.store import CapacityError
+
         now = time.time()
         with self.journal.transaction() as db:
+            files.advance(self.journal, db)
+            events.dispatch(self, db)
+            execution.resume(self, db)
+            # Recover leases created by the pre-journal workflow runner.
             for row in db.execute(
                 (
                     "SELECT s.*,r.case_id FROM workflow_steps s JOIN workflow_runs r ON r.id="
@@ -460,7 +561,11 @@ class BusinessStore:
                 "SELECT s.*,r.case_id,r.current_input FROM workflow_steps s "
                 "JOIN workflow_runs r ON r.id=s.run_id "
                 "WHERE s.state='pending' AND s.available<=? "
-                "AND r.state NOT IN ('rejected','canceled') "
+                "AND (r.state NOT IN ('rejected','canceled') OR s.kind='compensation') "
+                "AND NOT EXISTS (SELECT 1 FROM json_each(s.node,'$.depends_on') dep "
+                "JOIN workflow_steps p ON p.run_id=s.run_id AND p.id=dep.value "
+                "WHERE p.state NOT IN ('completed','skipped') AND NOT "
+                "(s.kind='compensation' AND p.state IN ('failed','rejected'))) "
                 "ORDER BY r.created,s.rowid LIMIT 200",
                 (now,),
             ).fetchall()
@@ -472,7 +577,14 @@ class BusinessStore:
                         "SELECT id,state FROM workflow_steps WHERE run_id=?", (row["run_id"],)
                     )
                 }
-                if any(
+                if node["kind"] == "compensation":
+                    if (
+                        parents[node["on_failure"]] not in {"failed", "rejected"}
+                        or parents[node["compensate"]] != "completed"
+                    ):
+                        self.finish_in(db, row, "skipped", {"reason": "No compensation required"})
+                        continue
+                elif any(
                     parents.get(parent) not in {"completed", "skipped"}
                     for parent in node["depends_on"]
                 ):
@@ -542,11 +654,31 @@ class BusinessStore:
                                 "role": node["reviewer_role"],
                             },
                         )
+                        events.emit(
+                            db,
+                            "approval.requested",
+                            {
+                                "approval_id": identifier,
+                                "title": title,
+                                "role": node["reviewer_role"],
+                            },
+                            row["case_id"],
+                            row["run_id"],
+                            row["id"],
+                        )
                         self.refresh(db, row["run_id"])
                         continue
                     if kind == "document":
                         partner = str(bind(node["partner"], context))
                         po = str(bind(node["po_number"], context))
+                        if (
+                            not partner
+                            or partner != context["case"]["partner_id"]
+                            or not po.strip()
+                        ):
+                            raise ValueError(
+                                "A matching case partner and a document reference are required"
+                            )
                         identifier = digest(row["run_id"] + ":" + row["id"])[:32]
                         db.execute(
                             (
@@ -571,6 +703,23 @@ class BusinessStore:
                             ),
                             (now, row["run_id"], row["id"]),
                         )
+                        db.execute(
+                            "INSERT OR IGNORE INTO request_profiles VALUES(?,?)",
+                            (identifier, row["connection"]),
+                        )
+                        events.emit(
+                            db,
+                            "document.requested",
+                            {
+                                "request_id": identifier,
+                                "partner_id": partner,
+                                "reference": po,
+                                "profile": node.get("profile", "invoice"),
+                            },
+                            row["case_id"],
+                            row["run_id"],
+                            row["id"],
+                        )
                         timeline(
                             db,
                             row["case_id"],
@@ -579,36 +728,21 @@ class BusinessStore:
                         )
                         self.refresh(db, row["run_id"])
                         continue
-                    from durable_engine.business.connectors import prepare
-
-                    request = (
-                        json.loads(row["request"])
-                        if row["request"]
-                        else prepare(
-                            json.loads(row["connection"]),
-                            node["operation"],
-                            bind(node["inputs"], context),
-                        )
-                    )
-                    token = uuid.uuid4().hex
+                    db.execute("SAVEPOINT step")
+                    try:
+                        execution.advance(self, db, row, node, context)
+                    except Exception:
+                        db.execute("ROLLBACK TO step")
+                        raise
+                    finally:
+                        db.execute("RELEASE step")
+                except CapacityError:
                     db.execute(
-                        (
-                            "UPDATE workflow_steps SET state='running',request=?,lease_token="
-                            "?,lease_until=?,sending=0,attempts=attempts+1,cycle_attempts=cyc"
-                            "le_attempts+1,updated=? WHERE run_id=? AND id=?"
-                        ),
-                        (bounded_json(request), token, now + 90, now, row["run_id"], row["id"]),
+                        "UPDATE workflow_steps SET available=? WHERE run_id=? AND id=?",
+                        (now + 2, row["run_id"], row["id"]),
                     )
-                    return {
-                        **dict(row),
-                        "request": request,
-                        "lease_token": token,
-                        "attempts": row["attempts"] + 1,
-                        "cycle_attempts": row["cycle_attempts"] + 1,
-                    }
-                except (ValueError, KeyError, TypeError) as exc:
+                except (ValueError, KeyError, TypeError, OverflowError) as exc:
                     self.finish_in(db, row, "failed", None, str(exc))
-            return None
 
     def finish_in(
         self, db: sqlite3.Connection, row: Any, state: str, output: Any, error: str = ""
@@ -642,68 +776,38 @@ class BusinessStore:
                 "error": error[:2000],
             },
         )
-        self.refresh(db, row["run_id"])
-
-    def sending(self, job: dict[str, Any]) -> bool:
-        with self.journal.transaction() as db:
-            return (
-                db.execute(
-                    (
-                        "UPDATE workflow_steps SET sending=1 WHERE run_id=? AND id=? AND leas"
-                        "e_token=? AND state='running' AND lease_until>=?"
-                    ),
-                    (job["run_id"], job["id"], job["lease_token"], time.time()),
-                ).rowcount
-                == 1
-            )
-
-    def finish(
-        self,
-        job: dict[str, Any],
-        state: str,
-        output: Any = None,
-        error: str = "",
-        ambiguous: bool = False,
-    ) -> bool:
-        with self.journal.transaction() as db:
-            row = db.execute(
-                (
-                    "SELECT * FROM workflow_steps WHERE run_id=? AND id=? AND lease_token=? A"
-                    "ND state='running' AND lease_until>=?"
-                ),
-                (job["run_id"], job["id"], job["lease_token"], time.time()),
-            ).fetchone()
-            if not row:
-                return False
-            unresolved = bool(row["ambiguous"] or ambiguous or state == "uncertain")
-            if (
-                state == "retry"
-                and row["cycle_attempts"] >= json.loads(row["node"])["max_attempts"]
-            ):
-                state = "uncertain" if unresolved else "failed"
-            if state == "failed" and unresolved:
-                state = "uncertain"
+        kind = row["kind"]
+        if kind == "compensation":
             db.execute(
-                "UPDATE workflow_steps SET ambiguous=? WHERE run_id=? AND id=?",
-                (int(unresolved and state != "completed"), job["run_id"], job["id"]),
+                "UPDATE compensation_tasks SET state=? WHERE run_id=? AND step=?",
+                (state, row["run_id"], row["id"]),
             )
-            if state == "retry":
-                db.execute(
-                    (
-                        "UPDATE workflow_steps SET state='pending',available=?,lease_token=NU"
-                        "LL,error=?,updated=? WHERE run_id=? AND id=?"
-                    ),
-                    (
-                        time.time() + min(30, 0.25 * 2 ** min(row["cycle_attempts"], 6)),
-                        error[:2000],
-                        time.time(),
-                        job["run_id"],
-                        job["id"],
-                    ),
-                )
-                return True
-            self.finish_in(db, row, state, output, error)
-            return True
+        if kind in {"action", "compensation", "approval", "callback", "verification", "fanout"}:
+            name = kind + "." + state
+            if kind == "action" and state == "completed":
+                operation = json.loads(row["node"])["operation"]
+                name = {
+                    "stock.reserve": "stock.reserved",
+                    "stock.release": "stock.released",
+                    "order.create": "order.created",
+                    "shipment.create": "shipment.created",
+                    "shipment.change": "shipment.changed",
+                    "ticket.create": "ticket.created",
+                    "shipment.decision": "shipment.decision_recorded",
+                    "invoice.register": "invoice.registered",
+                }.get(operation, name)
+            detail = {"step": row["id"], "run_id": row["run_id"]}
+            if output and len(canonical(output).encode()) <= 65536:
+                detail["output"] = output
+            try:
+                events.emit(db, name, detail, run["case_id"], row["run_id"], row["id"])
+            except ValueError:
+                # A deeply nested receiver response can exceed the event envelope depth.
+                if "output" not in detail:
+                    raise
+                del detail["output"]
+                events.emit(db, name, detail, run["case_id"], row["run_id"], row["id"])
+        self.refresh(db, row["run_id"])
 
     def decide(
         self,
@@ -818,6 +922,21 @@ class BusinessStore:
                 item = {key: step[key] for key in step.keys() if key != "lease_token"}  # noqa: SIM118
                 for key in ("node", "connection", "output", "request"):
                     item[key] = json.loads(item[key]) if item[key] else None
+                item["deliveries"] = [
+                    dict(d)
+                    for d in self.journal.db.execute(
+                        "SELECT d.id,d.destination,d.state,d.attempts,d.error FROM "
+                        "workflow_deliveries w JOIN deliveries d ON w.delivery_id=d.id WHERE "
+                        "w.run_id=? AND w.step=?",
+                        (identifier, step["id"]),
+                    )
+                ]
+                wait = self.journal.db.execute(
+                    "SELECT due FROM workflow_timers WHERE run_id=? AND step=?",
+                    (identifier, step["id"]),
+                ).fetchone()
+                if wait:
+                    item["due"] = wait[0]
                 result["steps"].append(item)
             return result
 
@@ -850,6 +969,17 @@ class BusinessStore:
                         "SELECT * FROM (SELECT * FROM case_events WHERE case_id=? ORDER BY se"
                         "q DESC LIMIT 300) ORDER BY seq"
                     ),
+                    (identifier,),
+                )
+            ]
+            result["events"] = events.history(self.journal.db, identifier)
+            result["deliveries"] = [
+                dict(d)
+                for d in self.journal.db.execute(
+                    "SELECT d.id,d.destination,d.state,d.attempts,d.error,w.run_id,w.step "
+                    "FROM deliveries d LEFT JOIN workflow_deliveries w ON w.delivery_id=d.id "
+                    "JOIN event_outbox e ON e.id=COALESCE(w.event_id,'ingress:'||d.event_seq) "
+                    "WHERE e.case_id=? ORDER BY d.updated DESC LIMIT 200",
                     (identifier,),
                 )
             ]

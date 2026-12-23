@@ -75,18 +75,47 @@ class Step(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=SLUG)
     name: str = Field(min_length=1, max_length=100)
-    kind: Literal["condition", "action", "approval", "document", "set"] = "action"
+    kind: Literal[
+        "condition",
+        "action",
+        "approval",
+        "document",
+        "set",
+        "publish",
+        "fanout",
+        "join",
+        "wait",
+        "callback",
+        "transform",
+        "subworkflow",
+        "verification",
+        "compensation",
+        "trigger",
+    ] = "action"
     depends_on: list[str] = Field(default_factory=list, max_length=64)
     when: Condition | None = None
     condition: Condition | None = None
     connection: str = ""
     operation: str = ""
     inputs: dict[str, Any] = Field(default_factory=dict)
+    event_type: str = Field(default="", max_length=200)
+    pipeline: str = Field(default="", max_length=64)
+    workflow: str = Field(default="", max_length=64)
+    profile: str = Field(default="invoice", pattern=SLUG)
+    seconds: float = Field(default=60, gt=0, le=31536000)
+    callback_actor: str = Field(default="", pattern=r"^([a-z][a-z0-9_-]{0,63})?$")
+    schema_: dict[str, Any] = Field(default_factory=dict, alias="callback_schema")
+    transforms: dict[
+        str, Literal["string", "integer", "number", "boolean", "upper", "lower", "strip", "json"]
+    ] = Field(default_factory=dict, max_length=100)
+    compensate: str = ""
+    on_failure: str = ""
     title: str = ""
     reviewer_role: Literal["manager", "operator"] = "manager"
     editable_fields: list[EditableField] = Field(default_factory=list, max_length=30)
     partner: str = "{{input.partner_id}}"
     po_number: str = "{{input.po_number}}"
+    reference: str = Field(default="", max_length=500)
     position: dict[str, float] = Field(default_factory=dict, max_length=2)
     max_attempts: int = Field(default=3, ge=1, le=10)
 
@@ -94,8 +123,20 @@ class Step(BaseModel):
     def valid_step(self) -> Step:
         if self.kind == "condition" and self.condition is None:
             raise ValueError("Condition steps require a rule")
-        if self.kind == "action" and (not self.connection or not self.operation):
+        if self.kind in {"action", "compensation"} and (not self.connection or not self.operation):
             raise ValueError("Action steps require an application and operation")
+        if self.kind in {"publish", "fanout", "trigger"} and not self.event_type.strip():
+            raise ValueError("Event type is required")
+        if self.kind in {"trigger", "fanout"} and not re.fullmatch(SLUG, self.pipeline):
+            raise ValueError("Select an event pipeline")
+        if self.kind == "subworkflow" and not re.fullmatch(SLUG, self.workflow):
+            raise ValueError("Select a child workflow")
+        if self.kind == "join" and not self.depends_on:
+            raise ValueError("Join requires dependencies")
+        if self.kind == "callback":
+            from durable_engine.business.verification import validate_schema
+
+            validate_schema(self.schema_)
         if any(not -3000 <= value <= 5000 for value in self.position.values()):
             raise ValueError("Canvas position is outside its bounds")
         bounded_json(self.model_dump(mode="json"), 256 * 1024)
@@ -133,6 +174,11 @@ class Workflow(BaseModel):
         ids = {step.id for step in self.steps}
         if len(ids) != len(self.steps):
             raise ValueError("Step IDs must be unique")
+        starts = [s for s in self.steps if s.kind == "trigger"]
+        if len(starts) > 1 or (starts and (starts[0].depends_on or starts[0].when)):
+            raise ValueError("Use one event trigger without dependencies")
+        if starts:
+            self.trigger = Trigger(pipeline=starts[0].pipeline, event_types=[starts[0].event_type])
         dependencies = {step.id: set(step.depends_on) for step in self.steps}
         for step in self.steps:
             if not set(step.depends_on) <= ids or step.id in step.depends_on:
@@ -152,6 +198,16 @@ class Workflow(BaseModel):
                 if parent not in ancestors:
                     ancestors.add(parent)
                     todo.extend(dependencies[parent])
+            if step.kind == "compensation":
+                if step.compensate not in ancestors or step.on_failure not in step.depends_on:
+                    raise ValueError(
+                        "Compensation needs a prior action and a direct failure dependency"
+                    )
+                protected = next(s for s in self.steps if s.id == step.compensate)
+                if protected.kind != "action" or step.compensate == step.on_failure:
+                    raise ValueError("Select a different completed action to compensate")
+            if step.kind == "subworkflow" and step.workflow == self.id:
+                raise ValueError("Cannot run this workflow as its own child")
             for match in REFERENCE.finditer(bounded_json(step.inputs)):
                 parts = match.group(1).split(".")
                 if parts[0] == "steps" and (len(parts) < 2 or parts[1] not in ancestors):

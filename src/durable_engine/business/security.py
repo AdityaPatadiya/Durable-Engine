@@ -35,7 +35,14 @@ class Access:
                 "token_env",
             }:
                 raise ValueError("Invalid account configuration")
-            if account.get("role") not in {"admin", "manager", "operator", "viewer", "partner"}:
+            if account.get("role") not in {
+                "admin",
+                "manager",
+                "operator",
+                "viewer",
+                "partner",
+                "callback",
+            }:
                 raise ValueError("Unknown account role")
             identifier = account.get("id", "")
             variable = account.get("token_env", "")
@@ -82,14 +89,24 @@ class Access:
         if not path.startswith(prefix):
             return False
         part = path[len(prefix) :]
+        if role == "callback":
+            return method == "POST" and bool(
+                re.fullmatch(r"runs/[a-f0-9]{32}/steps/[a-z][a-z0-9_-]{0,63}/callback", part)
+            )
         if part == "me":
             return True
         if role == "partner":
             return part.startswith("portal/")
+        if part.startswith("partner-services"):
+            return False
         if part.startswith("portal/"):
             return False
         if method in {"GET", "HEAD"}:
             return True
+        if part == "goods-receipts" and method == "POST":
+            return role in {"operator", "manager"}
+        if part.startswith("goods-receipts/") and part.endswith("/void") and method == "POST":
+            return bool(role == "manager")
         if role == "viewer":
             return False
         return (

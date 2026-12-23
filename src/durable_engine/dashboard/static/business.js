@@ -1,15 +1,25 @@
+import { partnerServicesView } from "./partner-services.js";
+import { intelligenceView } from "./intelligence.js";
+import { payablesView } from "./payables.js";
+import { workspaceView } from "./workspace.js";
+import { routingPage } from "./routing.js";
 import { createWorkflowBuilder } from "./workflow-builder.js";
 
 export function initBusiness({ api, toast, escape: esc, icon }) {
   const $ = (selector) => document.querySelector(selector);
   const base = "/v1/business";
   const pages = [
+    "home",
+    "map",
+    "explorer",
+    "activity",
     "workflows",
     "approvals",
     "cases",
     "documents",
     "applications",
     "synchronization",
+    "routing",
     "templates",
   ];
   const state = {
@@ -69,14 +79,14 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
   const button = (label, attrs = "", kind = "secondary") =>
     `<button class="button button-${kind}" ${attrs}>${label}</button>`;
   const request = async (path, opts) => api(base + path, opts);
-  function dialog(title, html, wide = false) {
-    $("#business-dialog")?.remove();
-    state.modal = null;
+  function dialog(title, html, wide = false, id = "business-dialog") {
+    $("#" + id)?.remove();
+    if (id === "business-dialog") state.modal = null;
     const element = document.createElement("dialog");
-    element.id = "business-dialog";
+    element.id = id;
     element.className =
       "business-dialog" + (wide ? " business-dialog-wide" : "");
-    element.innerHTML = `<div class="dialog-header"><div><span class="eyebrow">BUSINESS WORKSPACE</span><h2>${esc(title)}</h2></div><button type="button" class="icon-button" data-close="business-dialog" aria-label="Close ${esc(title)}">${icon("x")}</button></div><div class="business-dialog-body">${html}</div>`;
+    element.innerHTML = `<div class="dialog-header"><div><span class="eyebrow">BUSINESS WORKSPACE</span><h2>${esc(title)}</h2></div><button type="button" class="icon-button" data-close="${id}" aria-label="Close ${esc(title)}">${icon("x")}</button></div><div class="business-dialog-body">${html}</div>`;
     document.body.append(element);
     element.showModal();
     return element;
@@ -187,8 +197,10 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       tools(
         `${state.example.po_number ? button("Sample invoice · " + esc(state.example.po_number), 'data-business="sample-invoice"') : ""}${button("Purchase orders", 'data-business="purchase-orders"')}${button("Upload document", 'data-business="upload"', "primary")}`,
       ) +
-      `<div class="document-intro panel"><div>${icon("file")}<h2>Documents become reviewed business data.</h2><p>Request an invoice from a partner, extract its fields, match the purchase order and release it to the next workflow step.</p></div><a class="button button-secondary" href="/partner" target="_blank" rel="noopener">Open partner portal</a></div>` +
-      `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Document</th><th>Partner</th><th>Purchase order</th><th>Match</th><th>Review</th><th></th></tr></thead><tbody>${state.documents.map((d) => `<tr><td><strong>${esc(d.filename)}</strong><small class="row-secondary">${esc(date(d.created))}</small></td><td>${esc(d.partner_id)}</td><td>${esc(d.extracted.po_number || "Needs review")}</td><td>${badge(d.validation.valid ? "matched" : "needs_review")}</td><td>${badge(d.state)}</td><td>${button(d.state === "needs_review" ? "Review" : "Inspect", `data-document="${esc(d.id)}"`)}</td></tr>`).join("")}</tbody></table></div>${!state.documents.length ? empty("Request the first partner invoice", "Start the supplier-invoice template, then upload through the workspace or partner portal.", button("Invoice workflow", 'data-template-run="supplier-invoice"', "primary")) : ""}</section>`;
+      intelligence.overview() +
+      payables.overview() +
+      workspace.documents() +
+      `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Document</th><th>Partner</th><th>Reference</th><th>Match</th><th>Review</th><th></th></tr></thead><tbody>${state.documents.map((d) => `<tr><td><strong>${esc(d.filename)}</strong><small class="row-secondary">${esc(date(d.created))}</small>${intelligence.labels(d.validation)}${d.actor?.startsWith("email:") ? badge("email") : ""}</td><td>${esc(d.partner_id)}</td><td>${esc(d.validation.reference || d.extracted.po_number || "Needs review")}</td><td>${badge(d.state === "superseded" ? "superseded" : d.validation.duplicates?.length ? "possible_duplicate" : d.validation.valid ? "matched" : "needs_review")}</td><td>${badge(d.state)}</td><td>${button(d.state === "needs_review" ? "Review" : "Inspect", `data-document="${esc(d.id)}"`)}${payables.versionsButton(d.id)}</td></tr>`).join("")}</tbody></table></div>${!state.documents.length ? empty("Request a partner document", "Start the supplier-invoice template, then upload through the workspace or partner portal.", button("Invoice workflow", 'data-template-run="supplier-invoice"', "primary")) : ""}</section>`;
   }
   function renderApps() {
     $("#page-applications").innerHTML =
@@ -300,6 +312,8 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     renderApps();
     renderSync();
     renderTemplates();
+    routing.paint();
+    workspace.paint();
     $("#business-approval-count").textContent =
       state.summary?.pending_approvals || 0;
   }
@@ -329,17 +343,31 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
         location.href = "/partner";
         return;
       }
-      const [summary, templates, cases, approvals, documents, syncs] =
-        await Promise.all([
-          request("/status"),
-          request("/templates"),
-          request("/cases"),
-          request("/approvals"),
-          request("/documents"),
-          request("/synchronizations"),
-        ]);
+      const [
+        summary,
+        templates,
+        cases,
+        approvals,
+        documents,
+        syncs,
+        routingConfig,
+        workspaceData,
+      ] = await Promise.all([
+        request("/status"),
+        request("/templates"),
+        request("/cases"),
+        request("/approvals"),
+        request("/documents"),
+        request("/synchronizations"),
+        request(
+          "/routing?history=" + (location.hash === "#routing" ? "1" : "0"),
+        ),
+        request("/workspace"),
+      ]);
       Object.assign(state, {
         summary,
+        routing: routingConfig,
+        workspace: workspaceData,
         catalog: templates.connectors,
         templates: templates.templates,
         example: templates.example || {},
@@ -380,7 +408,94 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       refreshing = false;
     }
   }
+  const routing = routingPage({
+    state,
+    request,
+    api,
+    dialog,
+    esc,
+    field,
+    button,
+    input,
+    options,
+    tools,
+    pretty,
+    json,
+    canEdit,
+    badge,
+    date,
+    errorIn,
+    toast,
+    refresh,
+    openRun,
+  });
+  const services = partnerServicesView({
+    state,
+    esc,
+    button,
+    field,
+    badge,
+    date,
+    dialog,
+    request,
+    json,
+    errorIn,
+    refresh,
+    toast,
+    openDocument,
+  });
+  const intelligence = intelligenceView({
+    services,
+    state,
+    esc,
+    button,
+    field,
+    badge,
+    date,
+    dialog,
+    request,
+    json,
+    errorIn,
+    refresh,
+    toast,
+  });
+  const payables = payablesView({
+    state,
+    request,
+    json,
+    esc,
+    button,
+    field,
+    dialog,
+    badge,
+    date,
+    icon,
+    toast,
+    refresh,
+    errorIn,
+    download,
+  });
+  const workspace = workspaceView({
+    state,
+    request,
+    json,
+    esc,
+    pretty,
+    button,
+    field,
+    dialog,
+    badge,
+    date,
+    canEdit,
+    icon,
+    toast,
+    refresh,
+    errorIn,
+    routing,
+  });
   const builder = createWorkflowBuilder({
+    routing: () => state.routing,
+    workflows: () => state.workflows,
     api,
     toast,
     esc,
@@ -389,6 +504,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     applications: () => state.apps,
     catalog: () => state.catalog,
     onSaved: () => {
+      builder.close();
       state.editing = false;
       void refresh();
     },
@@ -682,10 +798,14 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     const run = await request("/runs/" + id);
     const target = $("#run-detail-content");
     if (!target) return;
+    const previousScroll =
+      target.querySelector(".flow-scroll")?.scrollLeft || 0;
     preserveDetails(
       target,
-      `<div class="detail-summary">${badge(run.state)}${button("Open business case", `data-case="${esc(run.case_id)}"`)}</div><div class="run-steps">${run.steps.map((step) => `<article><div class="run-step-heading"><div>${icon(step.kind === "approval" ? "check-circle" : step.kind === "document" ? "file" : "bolt")}<h3>${esc(step.name)}</h3></div>${badge(step.state)}</div><p>${esc(step.kind === "action" ? (state.apps.find((a) => a.id === step.node.connection)?.name || step.node.connection) + " · " + human(step.node.operation) : step.kind === "approval" ? "A person reviews this proposal before dependent steps continue." : step.kind === "document" ? "Waiting for a partner document and its review." : step.kind === "condition" ? "Selects a business branch using the current input." : "Prepares values for dependent actions.")}</p>${step.error ? `<p class="form-error">${esc(step.error)}</p>` : ""}${step.output ? `<details><summary>Step result</summary><pre>${esc(pretty(step.output))}</pre></details>` : ""}${step.state === "waiting_approval" ? `<button class="text-button" data-run-approval="${esc(id)}">Open approval inbox</button>` : ""}${canEdit() && ["failed", "uncertain"].includes(step.state) ? button("Review retry", `data-step-retry="${esc(step.id)}" data-step-run="${esc(id)}" data-step-state="${esc(step.state)}"`) : ""}</article>`).join("")}</div><details><summary>Workflow input</summary>${facts(run.current_input)}</details>`,
+      `${workspace.graph(run)}<div class="detail-summary">${badge(run.state)}${button("Open business case", `data-case="${esc(run.case_id)}"`)}</div><div class="run-steps">${run.steps.map((step) => `<article><div class="run-step-heading"><div>${icon(step.kind === "approval" ? "check-circle" : step.kind === "document" ? "file" : "bolt")}<h3>${esc(step.name)}</h3></div>${badge(step.state)}</div><p>${esc(step.kind === "action" ? (state.apps.find((a) => a.id === step.node.connection)?.name || step.node.connection) + " · " + human(step.node.operation) : step.kind === "approval" ? "A person reviews this proposal before dependent steps continue." : step.kind === "document" ? "Waiting for a partner document and its review." : step.kind === "condition" ? "Selects a business branch using the current input." : human(step.kind))}</p>${routing.deliveries(step.deliveries)}${step.due && step.state.startsWith("waiting_") ? `<p>Due ${esc(date(step.due))}</p>` : ""}${canEdit() && step.state === "waiting_callback" ? button("Submit callback", `data-callback-run="${esc(id)}" data-callback-step="${esc(step.id)}"`) : ""}${step.error ? `<p class="form-error">${esc(step.error)}</p>` : ""}${step.output ? `<details><summary>Step result</summary><pre>${esc(pretty(step.output))}</pre></details>` : ""}${step.state === "waiting_approval" ? `<button class="text-button" data-run-approval="${esc(id)}">Open approval inbox</button>` : ""}${canEdit() && ["failed", "uncertain"].includes(step.state) ? button("Review retry", `data-step-retry="${esc(step.id)}" data-step-run="${esc(id)}" data-step-state="${esc(step.state)}"`) : ""}</article>`).join("")}</div><details><summary>Workflow input</summary>${facts(run.current_input)}</details>`,
     );
+    if (target.querySelector(".flow-scroll"))
+      target.querySelector(".flow-scroll").scrollLeft = previousScroll;
   }
   async function openRun(id) {
     const panel = dialog(
@@ -782,7 +902,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
         )
         .join(
           "",
-        )}</div><h3>Case timeline</h3><div class="case-timeline">${data.timeline.map((event) => `<article><div class="timeline-marker"></div><section><strong>${esc(human(event.kind))}</strong><time>${esc(date(event.created))} · ${esc(event.actor)}</time><p>${esc(event.body.note || event.body.text || event.body.title || event.body.name || event.body.filename || event.body.error || "")}</p>${event.body.output ? `<details><summary>Application result</summary><pre>${esc(pretty(event.body.output))}</pre></details>` : ""}${event.body.changes ? `<details><summary>Reviewed corrections</summary><pre>${esc(pretty(event.body.changes))}</pre></details>` : ""}</section></article>`).join("")}</div>`,
+        )}</div><h3>Linked deliveries</h3>${routing.deliveries(data.deliveries) || "<p>No deliveries yet.</p>"}<details><summary>Related events and routes</summary><pre>${esc(pretty(data.events))}</pre></details><h3>Case timeline</h3><div class="case-timeline">${data.timeline.map((event) => `<article><div class="timeline-marker"></div><section><strong>${esc(human(event.kind))}</strong><time>${esc(date(event.created))} · ${esc(event.actor)}</time><p>${esc(event.body.note || event.body.text || event.body.title || event.body.name || event.body.filename || event.body.error || "")}</p>${event.body.output ? `<details><summary>Application result</summary><pre>${esc(pretty(event.body.output))}</pre></details>` : ""}${event.body.changes ? `<details><summary>Reviewed corrections</summary><pre>${esc(pretty(event.body.changes))}</pre></details>` : ""}</section></article>`).join("")}</div>`,
     );
   }
   async function openCase(id) {
@@ -927,7 +1047,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     warehouse: ["inventory", "reservations"],
     storefront: ["products", "orders"],
     ticketing: ["tickets"],
-    logistics: ["shipments", "instructions"],
+    logistics: ["shipments", "instructions", "pallets"],
     notifications: ["notifications"],
     accounts: ["invoices"],
     generic: ["records"],
@@ -1037,10 +1157,10 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     };
   }
   function invoiceItemRow(item = {}) {
-    return `<div class="invoice-item-row"><input class="invoice-sku" aria-label="Invoice SKU" placeholder="SKU" value="${esc(item.sku || "")}" required><input class="invoice-quantity" aria-label="Invoice quantity" type="number" min="1" step="1" value="${esc(item.quantity || 1)}" required><input class="invoice-price" aria-label="Invoice unit price" type="number" min="0" step=".01" value="${esc(item.unit_price || "")}" placeholder="Unit price" required><button class="text-button" type="button" data-remove-invoice-item>Remove</button></div>`;
+    return `<div class="invoice-item-row"><input class="invoice-sku" aria-label="Invoice SKU" placeholder="SKU" value="${esc(item.sku || "")}" required><input class="invoice-quantity" aria-label="Invoice quantity" type="number" min="1" step="1" value="${esc(item.quantity || 1)}" required><input class="invoice-price" aria-label="Invoice unit price" type="number" min="0" step=".01" value="${esc(item.unit_price ?? "")}" placeholder="Unit price" required><button class="text-button" type="button" data-remove-invoice-item>Remove</button></div>`;
   }
   function invoiceFields(data = {}) {
-    return `<div class="business-form-grid">${["invoice_number", "po_number", "supplier_id", "currency", "date", "total"].map((name) => field(human(name), `<input data-invoice-field="${name}" value="${esc(data[name] ?? (name === "currency" ? "INR" : ""))}" ${name === "date" ? "" : "required"} ${name === "total" ? 'type="number" step=".01" min=".01"' : ""}>`)).join("")}</div><h3>Invoice line items</h3><div class="invoice-items">${(data.items?.length ? data.items : [{}]).map(invoiceItemRow).join("")}</div><button class="text-button" type="button" id="add-invoice-item">Add line item</button>`;
+    return `<div class="business-form-grid">${["invoice_number", "po_number", "supplier_id", "currency", "date", "total", "supplier_gstin"].map((name) => field(name === "supplier_gstin" ? "Supplier GSTIN" : human(name), `<input data-invoice-field="${name}" value="${esc(data[name] ?? (name === "currency" ? "INR" : ""))}" ${name === "date" || name === "supplier_gstin" ? "" : "required"} ${name === "total" ? 'type="number" step=".01" min=".01"' : ""}>`)).join("")}</div><h3>Invoice line items</h3><div class="invoice-items">${(Array.isArray(data.items) && data.items.length ? data.items : [{}]).map((item) => invoiceItemRow(item || {})).join("")}</div><button class="text-button" type="button" id="add-invoice-item">Add line item</button>`;
   }
   function readInvoice(panel) {
     const data = Object.fromEntries(
@@ -1049,6 +1169,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
         el.value,
       ]),
     );
+    if (!data.supplier_gstin) delete data.supplier_gstin;
     data.items = [...panel.querySelectorAll(".invoice-item-row")].map(
       (row) => ({
         sku: row.querySelector(".invoice-sku").value,
@@ -1071,27 +1192,43 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
         changed();
       }
     });
-    panel.addEventListener("input", changed);
+    panel.addEventListener("input", (e) => {
+      if (e.target.matches("[data-invoice-field],.invoice-item-row input"))
+        changed();
+    });
   }
   async function openDocument(id) {
     const doc = await request("/documents/" + id),
       editable =
         doc.state === "needs_review" && state.identity.role !== "viewer";
+    const invoice =
+      !doc.validation.profile || doc.validation.profile === "invoice";
+    const readFields = () =>
+      invoice ? readInvoice(panel) : workspace.readReport(panel, doc);
     const panel = dialog(
-      "Invoice review",
-      `<div class="detail-summary">${badge(doc.state)}<strong>${esc(doc.filename)}</strong><span>${esc(doc.partner_id)}</span></div><div class="document-review-grid"><section><h3>Extracted invoice fields</h3><p>Compare the extracted values with the original file. Correct them before releasing the invoice.</p><form id="document-review-form">${invoiceFields(doc.extracted)}<div id="invoice-validation" class="invoice-validation"></div>${editable ? field("Review note", '<textarea id="document-review-note" required rows="3" placeholder="What did you verify or correct?"></textarea>') : ""}<div class="dialog-choice-actions">${button("Download original", `type="button" id="download-original-document"`)}${editable ? `${button("Check purchase order", 'type="button" id="check-invoice"')}${button("Reject document", 'type="button" id="reject-document"')}${button("Approve and release", 'type="submit" id="approve-document"', "primary")}` : ""}</div></form></section><section class="document-source"><h3>Original extracted text</h3><p>${esc(doc.validation.method || "document extraction")} · the original file is retained for review.</p><pre>${esc(doc.raw_text || "No text was extracted. Download the original and enter verified fields manually.")}</pre></section></div>`,
+      invoice ? "Invoice review" : "Document review",
+      `<div class="detail-summary">${badge(doc.state)}<strong>${esc(doc.filename)}</strong><span>${esc(doc.partner_id)}</span>${doc.actor?.startsWith("email:") ? badge("email") : ""}${payables.versionsButton(doc.id)}</div><div id="ap-match-panel"></div><div class="document-review-grid"><section><h3>Extracted ${esc(doc.validation.profile || "invoice")} fields</h3><p>Compare the extracted values with the original file. Correct them before approving the document.</p><form id="document-review-form">${invoice ? invoiceFields(doc.extracted) : workspace.report(doc)}<div id="invoice-validation" class="invoice-validation"></div>${editable ? field("Review note", '<textarea id="document-review-note" required rows="3" placeholder="What did you verify or correct?"></textarea>') : ""}<div class="dialog-choice-actions">${button("Download original", `type="button" id="download-original-document"`)}${editable ? `${button(invoice ? "Check three-way match" : "Check document", 'type="button" id="check-invoice"')}${button("Reject document", 'type="button" id="reject-document"')}${button("Approve and release", 'type="submit" id="approve-document"', "primary")}` : ""}</div></form></section><section class="document-source"><h3>Original extracted text</h3><p>${esc(doc.validation.method || "document extraction")} · the original file is retained for review.</p><pre>${esc(doc.raw_text || "No text was extracted. Download the original and enter verified fields manually.")}</pre></section></div>`,
       true,
     );
     const showValidation = (validation) => {
-      const target = $("#invoice-validation");
-      target.innerHTML = `${badge(validation.valid ? "matched" : "needs_review")}<ul>${validation.errors.map((error) => `<li>${esc(error)}</li>`).join("")}</ul>`;
-      if ($("#approve-document"))
-        $("#approve-document").disabled = !validation.valid;
+      const target = panel.querySelector("#invoice-validation");
+      panel.querySelector("#ap-match-panel").innerHTML =
+        intelligence.review(validation) + payables.match(validation);
+      target.innerHTML = `${workspace.checks(validation)}${badge(validation.valid ? "matched" : "needs_review")}<ul>${validation.errors.map((error) => `<li>${esc(error)}</li>`).join("")}</ul>`;
+      intelligence.gate(panel, validation);
     };
     showValidation(doc.validation);
-    wireInvoice(panel, () => {
-      if ($("#approve-document")) $("#approve-document").disabled = true;
-    });
+    let revision = 0;
+    function edited() {
+      ++revision;
+      if (!editable) return;
+      panel.querySelector("#approve-document").disabled = true;
+      panel.querySelector("#invoice-validation").textContent =
+        "Check the updated fields before approving.";
+      panel.querySelector("#ap-match-panel").replaceChildren();
+    }
+    if (!invoice) $("#profile-fields").oninput = edited;
+    else wireInvoice(panel, edited);
     $("#download-original-document").onclick = () =>
       download("/documents/" + id + "/download", doc.filename).catch((error) =>
         errorIn(panel, error),
@@ -1100,17 +1237,17 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       panel
         .querySelectorAll("input,select,textarea")
         .forEach((el) => (el.disabled = true));
-      $("#add-invoice-item").hidden = true;
+      if (invoice) $("#add-invoice-item").hidden = true;
       return;
     }
     $("#check-invoice").onclick = async () => {
       try {
-        showValidation(
-          await request(
-            "/documents/" + id + "/validate",
-            json({ fields: readInvoice(panel) }),
-          ),
+        const current = ++revision;
+        const result = await request(
+          "/documents/" + id + "/validate",
+          json({ fields: readFields() }),
         );
+        if (current === revision && panel.isConnected) showValidation(result);
       } catch (error) {
         errorIn(panel, error);
       }
@@ -1122,16 +1259,18 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
         await request(
           "/documents/" + id + "/review",
           json({
-            fields: readInvoice(panel),
+            fields: readFields(),
             decision,
             note,
+            risk_acknowledged:
+              panel.querySelector("#risk-ack")?.checked === true,
             version: doc.version,
           }),
         );
         panel.close();
         toast(
           decision === "approve"
-            ? "Reviewed invoice released to its workflow."
+            ? "Document approved."
             : "Document rejected. The partner can submit a replacement.",
         );
         await refresh();
@@ -1148,9 +1287,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
   async function uploadDocument(caseId = "", requestId = "") {
     const candidates = state.cases.filter((c) => c.partner_id);
     if (!candidates.length) {
-      toast(
-        "Start the supplier-invoice workflow to create a partner request first.",
-      );
+      toast("Start a workflow with a partner document request first.");
       return;
     }
     const panel = dialog(
@@ -1161,13 +1298,13 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
           candidates.map((c) => [c.id, c.title + " · " + c.partner_id]),
           caseId || candidates[0].id,
         )}</select>`,
-      )}<div id="document-request-field"></div>${field("Invoice file", '<input id="document-file" type="file" required accept=".pdf,.txt,.csv,.json,.png,.jpg,.jpeg">')}<p>PDF text, structured JSON/CSV and text invoices are supported. Scanned documents use OCR when the optional local tools are installed.</p><p class="footnote">Up to 10 MiB per file. Every invoice needs review before it can continue to accounts.</p><button class="button button-primary" type="submit" id="document-upload-submit">Upload and extract</button></form>`,
+      )}<div id="document-request-field"></div>${field("Document file", '<input id="document-file" type="file" required accept=".pdf,.txt,.csv,.json,.png,.jpg,.jpeg">')}<p>Upload structured JSON, CSV, labeled text or a PDF. Scanned documents use OCR when the optional local tools are installed.</p><p class="footnote">Up to 10 MiB per file. A reviewer checks the file before the workflow continues.</p><button class="button button-primary" type="submit" id="document-upload-submit">Upload and extract</button></form>`,
     );
     async function updateRequest() {
       const c = await request("/cases/" + $("#document-case").value);
       $("#document-request-field").innerHTML = field(
         "Open request",
-        `<select id="document-request">${options([["", "Attach to case only"], ...c.requests.filter((r) => r.state === "open").map((r) => [r.id, r.title])], requestId)}</select>`,
+        `<select id="document-request">${options([["", "Attach invoice to case only"], ...c.requests.filter((r) => r.state === "open").map((r) => [r.id, r.title + " · " + r.po_number])], requestId || c.requests.find((r) => r.state === "open")?.id)}</select>`,
       );
     }
     await updateRequest();
@@ -1207,7 +1344,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     const data = await request("/purchase-orders");
     const panel = dialog(
       "Purchase orders",
-      `${canEdit() ? button("Create purchase order", 'id="new-po"', "primary") : ""}<div class="table-scroll"><table><thead><tr><th>Reference</th><th>Supplier</th><th>Amount</th><th>Items</th></tr></thead><tbody>${data.purchase_orders.map((po) => `<tr><td>${esc(po.id)}</td><td>${esc(po.partner_id)}${po.id === state.example.po_number ? " · " + esc(state.example.supplier_name) + " (example)" : ""}</td><td>${esc(po.currency)} ${esc(po.total)}</td><td>${po.items.length}</td></tr>`).join("")}</tbody></table></div>`,
+      `${canEdit() ? button("Create purchase order", 'id="new-po"', "primary") : ""}<div class="table-scroll"><table><thead><tr><th>Reference</th><th>Supplier</th><th>Amount</th><th>Items</th><th>Receiving</th></tr></thead><tbody>${data.purchase_orders.map((po) => `<tr><td>${esc(po.id)}</td><td>${esc(po.partner_id)}${po.id === state.example.po_number ? " · " + esc(state.example.supplier_name) + " (example)" : ""}</td><td>${esc(po.currency)} ${esc(po.total)}</td><td>${po.items.length}</td><td>${payables.tools("Goods receipts", po.id)}</td></tr>`).join("")}</tbody></table></div>`,
     );
     $("#new-po")?.addEventListener("click", () => {
       const form = dialog(
@@ -1379,6 +1516,19 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       await refresh();
     }
     try {
+      if (element.dataset.services) return await services.open();
+      if (element.dataset.issuers) return await intelligence.issuers();
+      if (element.hasAttribute("data-receive"))
+        return await payables.receive(element.dataset.receive);
+      if (element.dataset.versions)
+        return await payables.history(element.dataset.versions);
+      if (element.dataset.workspace) return await workspace.click(element);
+      if (
+        element.dataset.routeCommand ||
+        element.dataset.inspectDelivery ||
+        element.dataset.callbackStep
+      )
+        return await routing.click(element);
       const action = element.dataset.business;
       if (action === "refresh") await refresh();
       if (action === "publish-template") publishTemplate();
@@ -1485,7 +1635,10 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       state.editing = false;
       builder.close();
     }
-    if (pages.includes(location.hash.slice(1))) void refresh();
+    if (pages.includes(location.hash.slice(1)) || !location.hash) {
+      workspace.paint();
+      void refresh();
+    }
   });
   setInterval(() => {
     if (

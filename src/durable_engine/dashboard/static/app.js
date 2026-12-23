@@ -1,3 +1,4 @@
+import { initSidebar } from './panels.js';
 import { initPlatform } from './platform.js';
 import { initBusiness } from './business.js';
 
@@ -52,17 +53,22 @@ const defaultDestinations = [
   { id: 'wide_column_db', name: 'Wide-column database', format: 'avro', rate: 1000 },
 ];
 const pageMeta = {
+  home: ['Workspace overview', 'Track your workflows, decisions and deliveries in one place.'],
+  activity: ['All activity', 'Inspect workflow runs, file batches, synchronization and individual deliveries.'],
+  map: ['Integration map', 'Follow each connection from its source through the configured steps to its destination.'],
+  explorer: ['Event explorer', 'Search the journal and follow an event through each route and receipt.'],
   workflows: ['Workflows', 'Connect decisions, people and application actions into one business process.'],
   approvals: ['Approval inbox', 'Review a proposal, make corrections and record a business decision.'],
   cases: ['Business cases', 'Follow an order, shipment or incident across applications and people.'],
-  documents: ['Partner documents', 'Receive invoices, match purchase orders and release reviewed information.'],
+  documents: ['Verification center', 'Review partner uploads, check evidence and follow outstanding requests.'],
   applications: ['Applications', 'Choose a connector and attach the services your workflows use.'],
   synchronization: ['Two-way synchronization', 'Choose who owns each field, preview changes and review differences.'],
+  routing: ['Event routing', 'Connect events to workflows and pipelines, import records and manage document checks.'],
   templates: ['Templates', 'Start with a working business flow and adapt it in the visual builder.'],
   ledger: ['Delivery ledger', 'Persist every event. Follow each destination. Recover with evidence.'],
   connections: ['Connections', 'Attach your software with an API, a client outbox, or an independent Kafka subscriber.'],
   lab: ['Failure lab', 'Run real crash and lost-response experiments in isolated local storage.'],
-  overview: ['Overview', 'One source. Every destination. A little more visibility.'],
+  overview: ['File fan-out', 'Run sample or uploaded files through the shared delivery journal with simulated receivers.'],
   runs: ['Pipeline runs', 'Every run, every outcome. Pick up where your data left off.'],
   destinations: ['Destinations', 'A different format for every destination. One engine for all of them.'],
   failures: ['Dead-letter queue', 'A closer look at the records that need a little attention.'],
@@ -102,6 +108,7 @@ async function api(path, options = {}) {
 
 function runs() {
   const items = [...state.history];
+  if (state.archived?.id === state.selected && !items.some(item => item.id === state.selected)) items.push(state.archived);
   if (state.current) {
     const index = items.findIndex((run) => run.id === state.current.id);
     if (index >= 0) items[index] = state.current;
@@ -191,6 +198,8 @@ function renderOverview() {
   $('#failure-note').textContent = run?.failure ? 'View records in dead-letter queue' : 'Saved for inspection';
   $('#pipeline-state').outerHTML = run ? badge(run.state).replace('class="', 'id="pipeline-state" class="') : '<span class="badge badge-neutral" id="pipeline-state">Ready to run</span>';
   $('#topology').classList.toggle('running', run?.state === 'running');
+  $('#batch-events').hidden = !run?.durable;
+  $('#batch-events').dataset.key = run?.id || '';
   $('#topology-caption').textContent = run ? run.name : 'Ready when you are';
   $('#source-node-name').textContent = run ? (run.source === 'upload' ? 'Uploaded file' : `Sample ${run.source === 'fixed_width' ? 'fixed-width' : run.source.toUpperCase()}`) : 'Sample CSV';
   $('#source-node-meta').textContent = run ? `${run.source_name} · ${number(run.total_records)} records` : 'File source · 10 records';
@@ -257,7 +266,7 @@ async function renderFailures(force = false) {
     state.failures = result.records;
     state.failureKey = key;
     $('#failures-empty').hidden = result.records.length > 0;
-    $('#failures-table').innerHTML = result.records.map((record, index) => `<tr><td class="mono">${escape(record.record_id.slice(0, 12))}…</td><td>${escape(state.destinations.find((sink) => sink.id === record.error_metadata?.sink)?.name || record.error_metadata?.sink || 'Unknown')}</td><td style="max-width:330px;overflow:hidden;text-overflow:ellipsis">${escape(record.error_metadata?.error || 'Delivery failed')}</td><td>${number(record.error_metadata?.attempts)}</td><td><button class="text-button" data-record="${index}">Inspect ${icon('arrow-right')}</button></td></tr>`).join('');
+    $('#failures-table').innerHTML = result.records.map((record, index) => `<tr><td class="mono">${escape(record.record_id.slice(0, 12))}…</td><td>${escape(state.destinations.find((sink) => sink.id === record.error_metadata?.sink)?.name || record.error_metadata?.sink || 'Unknown')}</td><td style="max-width:330px;overflow:hidden;text-overflow:ellipsis">${escape(record.error_metadata?.error || 'Delivery failed')}</td><td>${number(record.error_metadata?.attempts)}</td><td><button class="text-button" data-record="${index}">Inspect ${icon('arrow-right')}</button>${record.delivery_id ? `<button class="text-button" data-inspect-delivery="${escape(record.delivery_id)}">Attempts</button>` : ''}</td></tr>`).join('');
   } catch (error) {
     toast(error.message);
   } finally {
@@ -299,15 +308,16 @@ async function refresh() {
 
 function navigate() {
   const page = location.hash.slice(1);
-  state.page = Object.hasOwn(pageMeta, page) ? page : 'workflows';
+  state.page = Object.hasOwn(pageMeta, page) ? page : 'home';
   const [title, description] = pageMeta[state.page];
   $('#page-title').textContent = title;
+  document.body.dataset.view = state.page;
   $('#breadcrumb-page').textContent = title;
   $('#page-description').textContent = description;
   document.title = `${title} · Durable Engine`;
   document.querySelectorAll('.page-section').forEach((section) => { section.hidden = section.id !== `page-${state.page}`; });
   document.querySelectorAll('.nav-link').forEach((link) => { link.classList.toggle('active', link.dataset.page === state.page); link.setAttribute('aria-current', link.dataset.page === state.page ? 'page' : 'false'); });
-  document.querySelector('.heading-actions').hidden = ['ledger', 'connections', 'lab', 'workflows', 'approvals', 'cases', 'documents', 'applications', 'synchronization', 'templates'].includes(state.page);
+  document.querySelector('.heading-actions').hidden = ['home', 'map', 'activity', 'explorer', 'ledger', 'connections', 'lab', 'workflows', 'approvals', 'cases', 'documents', 'applications', 'synchronization', 'routing', 'templates'].includes(state.page);
   render();
 }
 
@@ -389,7 +399,6 @@ $('#stop-button').addEventListener('click', async () => {
 $('#run-search').addEventListener('input', renderRuns);
 $('#view-destinations').addEventListener('click', () => { location.hash = 'destinations'; });
 $('#help-button').addEventListener('click', () => { location.hash = 'guide'; });
-$('#workspace-button').addEventListener('click', () => { location.hash = 'settings'; });
 $('#failure-run').addEventListener('change', (event) => {
   state.failureRun = event.target.value;
   state.failureKey = '';
@@ -415,12 +424,23 @@ $('#export-button').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast('Run report exported.');
 });
-document.addEventListener('click', (event) => {
+document.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.close) document.getElementById(button.dataset.close).close();
   if (button.dataset.action === 'new-run') openRunDialog();
-  if (button.dataset.run) { state.selected = button.dataset.run; location.hash = 'overview'; render(); }
+  if (button.dataset.run) {
+    const id = button.dataset.run;
+    try {
+      if (!state.history.some(item => item.id === id) && state.current?.id !== id) {
+        state.archived = await api('/api/runs/' + encodeURIComponent(id));
+      }
+      state.selected = id;
+      state.failureRun = null;
+      location.hash = 'overview';
+      render();
+    } catch (error) { toast(error.message); }
+  }
   if (button.dataset.destination) {
     const run = selectedRun();
     const sink = (run?.sinks || state.destinations).find((item) => item.id === button.dataset.destination);
@@ -434,10 +454,11 @@ document.addEventListener('click', (event) => {
 });
 window.addEventListener('hashchange', navigate);
 window.addEventListener('online', () => { clearTimeout(pollTimer); void refresh(); });
-window.addEventListener('resize', () => {
+initSidebar();
+new ResizeObserver(() => {
   cancelAnimationFrame(topologyFrame);
   topologyFrame = requestAnimationFrame(() => { drawTopology(); chart(selectedRun()); });
-});
+}).observe($('.main-shell'));
 initPlatform({ api, toast, escape, icon });
 initBusiness({ api, toast, escape, icon });
 navigate();

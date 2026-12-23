@@ -251,9 +251,8 @@ intentional corruption in experiment copies.
 ## Original engine compatibility
 
 `durable-engine` without a subcommand and `dlq-replay` retain the original
-in-memory/file fan-out behavior and existing configuration. The dashboard's
-**File fan-out demo** still exercises the original transforms, queues, retries,
-circuit breakers and JSONL DLQ. These paths do not acquire the new durable
-acceptance guarantees. Use `serve`, `/v1`, `ingest-file` and the new client for
-persistent delivery. Existing Helm/Kubernetes/ECR templates are retained but
+in-memory/file fan-out behavior and existing configuration. The dashboard now stages file batches in SQLite and runs the
+mock destinations through the same durable ledger as workflow deliveries.
+See [Unified execution](UNIFIED_EXECUTION.md) for the difference between
+interactive file samples and imports to a configured pipeline. Existing Helm/Kubernetes/ECR templates are retained but
 were not deployed or certified for the new single-host journal model.

@@ -43,7 +43,10 @@ def _examples(db: sqlite3.Connection) -> dict[str, str]:
         listing.setdefault("stock", quantity)
         put_record(db, "local-warehouse", "inventory", sku, product, 0)
         put_record(db, "local-storefront", "products", sku, listing, 0)
+    from durable_engine.business.payables import receive
+
     insert_po(db, po, "setup")
+    receive(db, data["example_receipt"], "setup", sample=True)
     return {
         "po_number": po["id"],
         "partner_id": po["partner_id"],
@@ -148,6 +151,9 @@ def publish(store: BusinessStore, body: dict[str, Any], actor: str) -> dict[str,
         if type(body.get("revision")) is not int or config.pop("revision") != body["revision"]:
             raise ConflictError("The workflow changed. Refresh and select the current revision.")
         config.update(id=body["id"], name=body["name"].strip(), trigger=None)
+        for step in config["steps"]:
+            if step["kind"] == "trigger":
+                step.update(kind="set", inputs={})
         Workflow.model_validate(config)
         if db.execute(
             "SELECT id FROM templates WHERE id=? UNION "
@@ -174,7 +180,11 @@ def install_template(
         raise ValueError("Connection selections must be an object")
     definition = item["definition"]
     allowed = (
-        {step["connection"] for step in definition["steps"] if step["kind"] == "action"}
+        {
+            step["connection"]
+            for step in definition["steps"]
+            if step["kind"] in {"action", "compensation"}
+        }
         if item["kind"] == "workflow"
         else {definition["left_connection"], definition["right_connection"]}
     )
@@ -198,7 +208,7 @@ def install_template(
             raise ValueError("Selected application does not support the required actions")
     if item["kind"] == "workflow":
         for step in definition["steps"]:
-            if step["kind"] == "action":
+            if step["kind"] in {"action", "compensation"}:
                 step["connection"] = connections.get(step["connection"], step["connection"])
     else:
         for side in ("left_connection", "right_connection"):

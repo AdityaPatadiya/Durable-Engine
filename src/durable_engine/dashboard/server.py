@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sqlite3
+import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -17,22 +18,16 @@ from pydantic import BaseModel, Field, ValidationError
 
 from durable_engine import __version__
 from durable_engine.config.models import (
-    CoreEngineConfig,
-    DlqConfig,
     FixedWidthConfig,
     IngestionConfig,
-    RateLimitConfig,
-    RetryConfig,
-    SimulationConfig,
-    SinkConfig,
 )
+from durable_engine.durable import files
+from durable_engine.durable.api import JOURNAL_KEY
+from durable_engine.durable.models import Destination as Receiver
+from durable_engine.durable.models import Pipeline, canonical
+from durable_engine.durable.store import ConflictError, Journal
 from durable_engine.ingestion.base import FileReader
 from durable_engine.ingestion.reader_factory import ReaderFactory
-from durable_engine.observability.metrics import MetricsCollector
-from durable_engine.orchestrator.engine import FanOutEngine
-from durable_engine.resilience.dlq import DeadLetterQueue
-from durable_engine.sinks.sink_factory import SinkFactory
-from durable_engine.transformation.transformer_registry import TransformerRegistry
 
 PACKAGE_DIR = Path(__file__).parent
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
@@ -82,108 +77,132 @@ class RunRequest(BaseModel):
     retries: int = Field(default=3, ge=0, le=5)
 
 
-@dataclass
-class Run:
-    id: str
-    request: RunRequest
-    directory: Path
-    source_name: str
-    total_records: int
-    preview: list[dict[str, object]]
-    metrics: MetricsCollector
-    shutdown: asyncio.Event = field(default_factory=asyncio.Event)
-    state: str = "running"
-    started_at: str = field(default_factory=now)
-    finished_at: str | None = None
-    elapsed: float = 0
-    error: str | None = None
-    engine: FanOutEngine | None = None
-    task: asyncio.Task[None] | None = None
-    samples: list[dict[str, float | int]] = field(default_factory=list)
-    events: list[dict[str, str]] = field(default_factory=list)
-    last_processed: int = 0
-
-    def event(self, message: str, level: str = "info") -> None:
-        self.events.append({"time": now(), "message": message, "level": level})
-        self.events = self.events[-80:]
-
-    def snapshot(self) -> dict[str, Any]:
-        elapsed = (
-            self.metrics.elapsed_seconds if self.state in {"running", "stopping"} else self.elapsed
-        )
-        ingested = self.metrics.ingested_count
-        if self.engine and self.engine._pipeline:
-            ingested = self.engine._pipeline.records_ingested
-        sinks = []
-        for key in dict.fromkeys(self.request.sinks):
-            m = self.metrics.get_sink_metrics(key)
-            dispatcher = self.engine._dispatchers.get(key) if self.engine else None
-            sinks.append(
-                {
-                    "id": key,
-                    **DESTINATIONS[key],
-                    "success": m.success if m else 0,
-                    "failure": m.failure if m else 0,
-                    "queue_size": dispatcher.queue.size if dispatcher else 0,
-                    "circuit": dispatcher._circuit_breaker.state.value if dispatcher else "closed",
-                    "connected": dispatcher._sink.is_connected if dispatcher else False,
-                    "mode": "mock",
-                }
-            )
-        success = self.metrics.get_total_success()
-        failure = self.metrics.get_total_failure()
-        return {
-            "id": self.id,
-            "name": self.request.name,
-            "state": self.state,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
-            "source": self.request.source,
-            "source_name": self.source_name,
-            "total_records": self.total_records,
-            "ingested": ingested,
-            "success": success,
-            "failure": failure,
-            "processed": success + failure,
-            "expected_deliveries": self.total_records * len(sinks),
-            "throughput": round((success + failure) / elapsed, 2) if elapsed else 0,
-            "success_rate": round(success * 100 / (success + failure), 2)
-            if success + failure
-            else None,
-            "elapsed": round(elapsed, 2),
-            "error": self.error,
-            "sinks": sinks,
-            "samples": self.samples,
-            "events": self.events,
-            "preview": self.preview,
-            "settings": self.request.model_dump(exclude={"content"}),
-        }
-
-
 class Dashboard:
-    """Own one active engine run and retain bounded, persisted run summaries."""
+    """Read current and prior file runs from the journal, including subsequent replays."""
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path):
         self.data_dir = data_dir.resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.current: Run | None = None
-        self.history: list[dict[str, Any]] = []
+        self.journal: Journal
+        self.legacy: list[dict[str, Any]] = []
+        self.samples: dict[str, list[dict[str, Any]]] = {}
         for path in self.data_dir.glob("*/summary.json"):
             with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-                summary = json.loads(path.read_text())
-                if not isinstance(summary, dict) or summary.get("id") != path.parent.name:
+                item = json.loads(path.read_text())
+                if (
+                    not isinstance(item, dict)
+                    or item.get("id") != path.parent.name
+                    or item.get("durable")
+                ):
                     continue
-                if summary.get("state") in {"running", "stopping"}:
-                    summary["state"] = "interrupted"
-                self.history.append(summary)
-        self.history.sort(key=lambda item: item.get("started_at", ""), reverse=True)
-        self.history = self.history[:20]
+                if item.get("state") in {"running", "stopping"}:
+                    item["state"] = "interrupted"
+                self.legacy.append(item)
 
-    async def start(self, request: RunRequest) -> Run:
-        if self.current and self.current.state in {"running", "stopping"}:
-            raise web.HTTPConflict(
-                text="A pipeline is already running. Stop it before starting another."
+    def snapshot(self, row: sqlite3.Row) -> dict[str, Any]:
+        meta = json.loads(row["metadata"])
+        key = row["id"]
+        totals = files.counts(self.journal.db, key)
+        sinks = []
+        for name in dict.fromkeys(meta["settings"]["sinks"]):
+            counts = totals.get(name, {})
+            sinks.append(
+                {
+                    "id": name,
+                    **DESTINATIONS[name],
+                    "mode": "mock",
+                    "connected": row["finished"] is None,
+                    "circuit": "closed",
+                    "success": counts.get("succeeded", 0),
+                    "failure": sum(counts.get(state, 0) for state in ("failed", "uncertain")),
+                    "queue_size": sum(
+                        counts.get(state, 0) for state in ("pending", "retry", "inflight")
+                    ),
+                }
             )
+        elapsed = max(0.001, (row["finished"] or time.time()) - row["started"])
+        success = sum(s["success"] for s in sinks)
+        failure = sum(s["failure"] for s in sinks)
+        processed = success + failure
+        rate = round(processed / elapsed, 2)
+        samples = self.samples.setdefault(key, [])
+        if not samples or samples[-1]["processed"] != processed:
+            samples.append(
+                {
+                    "time": round(elapsed, 3),
+                    "processed": processed,
+                    "success": success,
+                    "failure": failure,
+                }
+            )
+            del samples[:-180]
+        state = "stopping" if row["state"] == "draining" else row["state"]
+        finished = (
+            datetime.fromtimestamp(row["finished"], UTC).isoformat() if row["finished"] else None
+        )
+        events = [
+            {
+                "time": meta["started_at"],
+                "message": "File saved to delivery journal",
+                "level": "info",
+            },
+            {
+                "time": finished or now(),
+                "level": "warning" if failure else "info",
+                "message": f"{processed} deliveries processed · {failure} failed",
+            },
+        ]
+        return {
+            **meta,
+            "sinks": sinks,
+            "durable": True,
+            "state": state,
+            "finished_at": finished,
+            "ingested": row["accepted"],
+            "success": success,
+            "failure": failure,
+            "processed": processed,
+            "expected_deliveries": meta["total_records"] * len(sinks),
+            "elapsed": round(elapsed, 2),
+            "throughput": rate,
+            "success_rate": round(success * 100 / processed, 2) if processed else None,
+            "samples": samples,
+            "events": events,
+            "error": row["error"],
+        }
+
+    def recent(self) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        with self.journal.lock:
+            rows = self.journal.db.execute(
+                "SELECT * FROM file_runs ORDER BY started DESC LIMIT 20"
+            ).fetchall()
+            snapshots = [self.snapshot(r) for r in rows]
+            history = [item for item in snapshots if item["finished_at"]]
+            for item in history:
+                path = self.data_dir / item["id"] / "summary.json"
+                if not path.exists() and path.parent.exists():
+                    path.write_text(canonical(item))
+            history.extend(self.legacy)
+            history.sort(key=lambda r: r["started_at"], reverse=True)
+            return snapshots[0] if snapshots else None, history[:20]
+
+    @property
+    def history(self) -> list[dict[str, Any]]:
+        return self.recent()[1]
+
+    def get_run(self, run_id: str) -> dict[str, Any]:
+        with self.journal.lock:
+            row = self.journal.db.execute(
+                "SELECT * FROM file_runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if row:
+                return self.snapshot(row)
+        for item in self.legacy:
+            if item["id"] == run_id:
+                return item
+        raise web.HTTPNotFound(text="Run not found")
+
+    def start(self, request: RunRequest) -> dict[str, Any]:
         run_id = uuid.uuid4().hex
         directory = self.data_dir / run_id
         directory.mkdir()
@@ -212,9 +231,11 @@ class Dashboard:
         reader = ReaderFactory.create(ingestion)
         assert isinstance(reader, FileReader)
         preview: list[dict[str, object]] = []
+        rows: list[str] = []
         total = 0
         # Validate the entire bounded file before accepting a run.
         for record in reader.read_records():
+            rows.append(canonical(record.data))
             total += 1
             if total > 25000:
                 raise ValueError("A dashboard run supports up to 25,000 records.")
@@ -222,138 +243,39 @@ class Dashboard:
                 preview.append(record.data)
         if not total:
             raise ValueError("The file contains no records.")
-        metrics = MetricsCollector()
-        sink_configs: dict[str, SinkConfig] = {
-            key: SinkConfig(
-                type=DESTINATIONS[key]["type"],
-                transformer=DESTINATIONS[key]["format"],
-                mode="mock",
-                concurrency=request.workers,
-                batch_size=1,
-                topic="dashboard-records",
-                partitions=1,
-                rate_limit=RateLimitConfig(requests_per_second=DESTINATIONS[key]["rate"]),
-                retry=RetryConfig(max_retries=request.retries, base_delay_ms=50, max_delay_ms=500),
-                simulation=SimulationConfig(
-                    latency_ms=40,
-                    latency_jitter_ms=10,
-                    error_rate=request.error_rate,
-                    transient_error_rate=0.8,
-                ),
-            )
-            for key in dict.fromkeys(request.sinks)
+        meta = {
+            "id": run_id,
+            "name": request.name,
+            "source": request.source,
+            "source_name": source_name,
+            "total_records": total,
+            "preview": preview,
+            "started_at": now(),
+            "settings": request.model_dump(exclude={"content"}),
         }
-        sinks = SinkFactory.create_all(sink_configs, metrics)
-        run = Run(run_id, request, directory, source_name, total, preview, metrics)
-        run.engine = FanOutEngine(
-            config=CoreEngineConfig(
-                name=request.name,
-                worker_count=request.workers,
-                batch_size=request.batch_size,
-                max_queue_size=1000,
-            ),
-            reader=ReaderFactory.create(ingestion),
-            transformer_registry=TransformerRegistry(),
-            sinks=sinks,
-            metrics=metrics,
-            dlq=DeadLetterQueue(DlqConfig(output_dir=str(directory / "dlq"))),
-            shutdown_event=run.shutdown,
-        )
-        run.event(f"Pipeline started · {total:,} source records · {len(sinks)} destinations")
-        run.event(f"Reading {source_name}; destinations are in mock mode")
-        self.current = run
-        self._save(run)
-        run.task = asyncio.create_task(self._execute(run))
-        return run
-
-    def _save(self, run: Run) -> None:
-        path = run.directory / "summary.json"
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(run.snapshot(), default=str), encoding="utf-8")
-        temporary.replace(path)
-
-    async def _execute(self, run: Run) -> None:
-        assert run.engine is not None
-        engine_task = asyncio.create_task(run.engine.start())
-        try:
-            while not engine_task.done():
-                done, _ = await asyncio.wait({engine_task}, timeout=0.4)
-                processed = run.metrics.get_total_processed()
-                run.samples.append(
+        pipeline = Pipeline(
+            id="file-fanout",
+            name="File fan-out",
+            description="Managed dashboard file runs",
+            destinations=[
+                Receiver.model_validate(
                     {
-                        "time": round(run.metrics.elapsed_seconds, 2),
-                        "processed": processed,
-                        "success": run.metrics.get_total_success(),
-                        "failure": run.metrics.get_total_failure(),
+                        "name": key,
+                        "kind": "mock",
+                        "format": DESTINATIONS[key]["format"],
+                        "mock_latency_ms": 40,
+                        "mock_error_rate": request.error_rate,
+                        "concurrency": request.workers,
+                        "rate_per_second": DESTINATIONS[key]["rate"],
+                        "max_attempts": request.retries + 1,
+                        "retry_base_seconds": 0.05,
                     }
                 )
-                run.samples = run.samples[-180:]
-                if processed != run.last_processed:
-                    run.event(
-                        f"{processed:,} deliveries processed · "
-                        f"{run.metrics.get_total_success():,} successful"
-                    )
-                    run.last_processed = processed
-                if done:
-                    break
-            await engine_task
-            run.state = "stopped" if run.shutdown.is_set() else "completed"
-            if run.metrics.get_total_failure():
-                run.event(
-                    f"{run.metrics.get_total_failure():,} failed deliveries "
-                    "saved to the dead-letter queue",
-                    "warning",
-                )
-            run.event(
-                "Pipeline stopped after draining queued records"
-                if run.state == "stopped"
-                else "Pipeline completed",
-                "success",
-            )
-        except asyncio.CancelledError:
-            run.shutdown.set()
-            engine_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await engine_task
-            run.state = "interrupted"
-            run.event("Run interrupted by dashboard shutdown", "warning")
-        except Exception as error:
-            run.state = "failed"
-            run.error = str(error)
-            run.event(f"Pipeline failed: {error}", "error")
-        finally:
-            # Cancel workers left behind by a failed/cancelled engine and close sinks.
-            for dispatcher in run.engine._dispatchers.values():
-                workers = dispatcher._workers
-                for worker in workers:
-                    if not worker.done():
-                        worker.cancel()
-                await asyncio.gather(*workers, return_exceptions=True)
-                if dispatcher._sink.is_connected:
-                    with contextlib.suppress(Exception):
-                        await dispatcher._sink.close()
-            run.elapsed = run.metrics.elapsed_seconds
-            run.finished_at = now()
-            self._save(run)
-            self.history.insert(0, run.snapshot())
-            self.history = self.history[:20]
-
-    async def close(self) -> None:
-        if self.current and self.current.task and not self.current.task.done():
-            self.current.shutdown.set()
-            try:
-                await asyncio.wait_for(asyncio.shield(self.current.task), timeout=5)
-            except TimeoutError:
-                self.current.task.cancel()
-                await self.current.task
-
-    def get_run(self, run_id: str) -> dict[str, Any]:
-        if self.current and self.current.id == run_id:
-            return self.current.snapshot()
-        for run in self.history:
-            if run["id"] == run_id:
-                return run
-        raise web.HTTPNotFound(text="Run not found.")
+                for key in dict.fromkeys(request.sinks)
+            ],
+        )
+        files.stage(self.journal, meta, rows, pipeline)
+        return self.get_run(run_id)
 
 
 @web.middleware
@@ -371,12 +293,20 @@ async def api_errors(
             "/v1/business/documents/upload",
             "/v1/business/portal/upload",
         }
-        if request.content_type != "application/json" and not (
-            multipart_upload and request.content_type == "multipart/form-data"
+        email_upload = (
+            request.path == "/v1/business/partner-services/import"
+            and request.content_type == "message/rfc822"
+        )
+        if (
+            not email_upload
+            and request.content_type != "application/json"
+            and not (multipart_upload and request.content_type == "multipart/form-data")
         ):
             return web.json_response({"error": "Use application/json."}, status=415)
     try:
         return await handler(request)
+    except ConflictError:
+        raise
     except ValidationError as error:
         if request.path.startswith("/v1/"):
             raise
@@ -407,38 +337,41 @@ def create_app(data_dir: Path | None = None, *, durable_worker: bool = True) -> 
         )
 
     async def status(request: web.Request) -> web.Response:
-        current = dashboard.current.snapshot() if dashboard.current else None
+        current, history = await asyncio.to_thread(dashboard.recent)
         return web.json_response(
             {
                 "version": __version__,
                 "time": now(),
                 "mode": "mock",
                 "current": current,
-                "history": dashboard.history,
+                "history": history,
                 "destinations": [{"id": key, **value} for key, value in DESTINATIONS.items()],
             },
             headers={"Cache-Control": "no-store"},
         )
 
     async def start_run(request: web.Request) -> web.Response:
-        run = await dashboard.start(RunRequest.model_validate(await request.json()))
-        return web.json_response(run.snapshot(), status=201)
+        run = await asyncio.to_thread(
+            dashboard.start, RunRequest.model_validate(await request.json())
+        )
+        return web.json_response(run, status=201)
 
     async def stop_run(request: web.Request) -> web.Response:
-        run = dashboard.current
-        if not run or run.state not in {"running", "stopping"}:
-            raise web.HTTPConflict(text="There is no active run to stop.")
-        run.state = "stopping"
-        run.shutdown.set()
-        run.event("Stop requested; draining queued records", "warning")
-        return web.json_response(run.snapshot())
+        with dashboard.journal.transaction() as db:
+            row = db.execute("SELECT id FROM file_runs WHERE state='running'").fetchone()
+            if not row:
+                raise web.HTTPConflict(text="There is no active run to stop.")
+            db.execute("UPDATE file_runs SET state='stopping' WHERE id=?", (row["id"],))
+        return web.json_response(dashboard.get_run(row["id"]))
 
     async def details(request: web.Request) -> web.Response:
         return web.json_response(dashboard.get_run(request.match_info["run_id"]))
 
     async def failures(request: web.Request) -> web.Response:
         run_id = request.match_info["run_id"]
-        dashboard.get_run(run_id)
+        if dashboard.get_run(run_id).get("durable"):
+            with dashboard.journal.lock:
+                return web.json_response({"records": files.failures(dashboard.journal.db, run_id)})
         entries: list[dict[str, Any]] = []
         # Run IDs come only from known summaries, never from an arbitrary filesystem path.
         for path in sorted((dashboard.data_dir / run_id / "dlq").glob("*.jsonl")):
@@ -452,9 +385,6 @@ def create_app(data_dir: Path | None = None, *, durable_worker: bool = True) -> 
                 break
         return web.json_response({"records": entries, "limit": 500})
 
-    async def cleanup(application: web.Application) -> None:
-        await dashboard.close()
-
     app.router.add_get("/", index)
     app.router.add_get("/partner", partner_index)
     app.router.add_get("/api/status", status)
@@ -463,10 +393,11 @@ def create_app(data_dir: Path | None = None, *, durable_worker: bool = True) -> 
     app.router.add_get("/api/runs/{run_id:[a-f0-9]{32}}", details)
     app.router.add_get("/api/runs/{run_id:[a-f0-9]{32}}/failures", failures)
     app.router.add_static("/assets/", PACKAGE_DIR / "static", show_index=False)
-    app.on_cleanup.append(cleanup)
+
     from durable_engine.durable.api import install
 
     install(app, dashboard.data_dir / "platform", run_worker=durable_worker)
+    dashboard.journal = app[JOURNAL_KEY]
     return app
 
 

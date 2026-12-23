@@ -1,4 +1,6 @@
 /* Native visual DAG editor. Stored graphs are the same contracts the runner executes. */
+import { resizePanel } from "./panels.js";
+
 export function createWorkflowBuilder({
   api,
   toast,
@@ -8,10 +10,13 @@ export function createWorkflowBuilder({
   onSaved,
   applications,
   catalog,
+  routing,
+  workflows,
 }) {
   let draft = null,
     selected = null,
     target = null;
+  let releasePanel, nodeObserver;
   const clone = (value) => structuredClone(value);
   const $ = (selector) => document.querySelector(selector);
   const slug = (value) =>
@@ -39,7 +44,138 @@ export function createWorkflowBuilder({
   const field = (label, contents) =>
     `<label class="field-label">${label}${contents}</label>`;
   const app = (id) => applications().find((item) => item.id === id);
+  const extra = {
+    trigger: "Event trigger",
+    publish: "Publish event",
+    fanout: "Fan out to pipeline",
+    join: "Join results",
+    wait: "Wait",
+    callback: "Wait for callback",
+    transform: "Transform fields",
+    subworkflow: "Run child workflow",
+    verification: "Verify fields",
+    compensation: "Compensating action",
+  };
+  const hasBindings = [
+    "set",
+    "publish",
+    "fanout",
+    "transform",
+    "subworkflow",
+    "verification",
+  ];
+  function extras(node) {
+    const kind = node.kind;
+    const select = (title, key, choices) =>
+      field(
+        title,
+        `<select id="extra-${key}" required>${options(choices, node[key])}</select>`,
+      );
+    const config = routing();
+    const other = draft.steps.filter((n) => n.id !== node.id);
+    let html = "";
+    if (["trigger", "fanout"].includes(kind))
+      html += select(
+        "Pipeline",
+        "pipeline",
+        (kind === "trigger"
+          ? ["internal", ...config.pipelines]
+          : config.pipelines
+        ).map((x) => [x, x]),
+      );
+    if (["trigger", "publish", "fanout"].includes(kind))
+      html += field(
+        "Event type",
+        `<input id="extra-event_type" value="${esc(node.event_type || "")}" required placeholder="shipment.reviewed">`,
+      );
+    if (["verification", "document"].includes(kind))
+      html += select(
+        "Verification profile",
+        "profile",
+        config.profiles.map((p) => [p.id, p.name]),
+      );
+    if (kind === "verification")
+      html += field(
+        "Expected reference (optional)",
+        `<input id="extra-reference" placeholder="{{input.reference}}" value="${esc(node.reference || "")}">`,
+      );
+    if (["wait", "callback"].includes(kind))
+      html += field(
+        kind === "wait" ? "Wait in seconds" : "Deadline in seconds",
+        `<input id="extra-seconds" value="${node.seconds || 60}" type="number" min="0.01" step="any" required>`,
+      );
+    if (kind === "callback")
+      html +=
+        field(
+          "Callback account (optional)",
+          `<input id="extra-callback_actor" placeholder="Admins only" value="${esc(node.callback_actor || "")}">`,
+        ) +
+        field(
+          "Callback JSON Schema",
+          `<textarea id="callback-schema" rows="5">${esc(JSON.stringify(node.callback_schema || { type: "object" }, null, 2))}</textarea>`,
+        );
+    if (kind === "subworkflow")
+      html += select(
+        "Workflow",
+        "workflow",
+        workflows()
+          .filter((w) => w.id !== draft.id)
+          .map((w) => [w.id, w.name]),
+      );
+    if (kind === "compensation") {
+      html += select(
+        "Undo completed action",
+        "compensate",
+        other.filter((n) => n.kind === "action").map((n) => [n.id, n.name]),
+      );
+      html += select(
+        "If this step fails",
+        "on_failure",
+        other.map((n) => [n.id, n.name]),
+      );
+    }
+    if (kind === "join")
+      html +=
+        "<p>Collect the results of all selected dependencies by step ID.</p>";
+    if (kind === "transform")
+      for (const key of Object.keys(node.inputs || {})) {
+        html += field(
+          "Convert " + esc(key),
+          `<select data-transform="${esc(key)}">${options(
+            [
+              "",
+              "string",
+              "integer",
+              "number",
+              "boolean",
+              "strip",
+              "upper",
+              "lower",
+              "json",
+            ].map((x) => [x, x || "Unchanged"]),
+            node.transforms?.[key],
+          )}</select>`,
+        );
+      }
+    return html;
+  }
   function outputFields(node) {
+    if (node.kind === "document" && node.profile && node.profile !== "invoice")
+      return [
+        "document_id",
+        ...Object.keys(
+          routing().profiles.find((p) => p.id === node.profile)?.field_schema
+            .properties || {},
+        ),
+      ];
+    if (node.kind === "callback")
+      return Object.keys(node.callback_schema?.properties || {});
+    if (node.kind === "publish") return ["event_id", "type"];
+    if (node.kind === "subworkflow") return ["run_id", "steps"];
+    if (node.kind === "verification") return ["fields", "validation"];
+    if (node.kind === "join") return node.depends_on;
+    if (node.kind === "transform") return Object.keys(node.inputs || {});
+
     if (node.kind === "condition") return ["matched"];
     if (node.kind === "approval") return ["approved", "reviewer"];
     if (node.kind === "document")
@@ -70,7 +206,7 @@ export function createWorkflowBuilder({
           other.name + " · " + key,
         ]);
     }
-    values.push(["case.id", "Business case ID"]);
+    values.push(["case.id", "Business case ID"], ["run.id", "Workflow run ID"]);
     return values;
   }
   function bindings(node) {
@@ -174,7 +310,7 @@ export function createWorkflowBuilder({
           : ""
       }
       ${
-        node.kind === "action"
+        ["action", "compensation"].includes(node.kind)
           ? `${field(
               "Application",
               `<select id="node-connection">${options(
@@ -207,9 +343,9 @@ export function createWorkflowBuilder({
             )}<h3>Fields the reviewer may edit</h3><div id="editable-fields">${editable.map((item) => editableRow(item)).join("")}</div><button type="button" class="text-button" id="add-editable">Add editable field</button>`
           : ""
       }
-      ${node.kind === "document" ? `${field("Request title", `<input id="node-title" value="${esc(node.title || "Upload an invoice")}" required>`)}${field("Partner", `<input id="document-partner" value="${esc(node.partner || "{{input.partner_id}}")}" required>`)}${field("Purchase order", `<input id="document-po" value="${esc(node.po_number || "{{input.po_number}}")}" required>`)}<p class="footnote">The partner uploads through the portal. Reviewed, matching fields become this step's result.</p>` : ""}
-      ${node.kind === "set" ? `<h3>Prepared values</h3><div id="node-bindings">${bindings(node)}</div><button type="button" class="text-button" id="add-binding">Add value</button>` : ""}
-      <p id="node-error" class="form-error" hidden></p><button class="button button-primary" type="submit">Apply step changes</button></form>`;
+      ${node.kind === "document" ? `${field("Request title", `<input id="node-title" value="${esc(node.title || "Upload a document")}" required>`)}${field("Partner", `<input id="document-partner" value="${esc(node.partner || "{{input.partner_id}}")}" required>`)}${field("Reference to match", `<input id="document-po" value="${esc(node.po_number || "{{input.po_number}}")}" required>`)}<p class="footnote">The partner uploads through the portal. Reviewed, matching fields become this step's result.</p>` : ""}
+      ${hasBindings.includes(node.kind) ? `<h3>Prepared values</h3><div id="node-bindings">${bindings(node)}</div><button type="button" class="text-button" id="add-binding">Add value</button>` : ""}
+      ${extras(node)}<p id="node-error" class="form-error" hidden></p><button class="button button-primary" type="submit">Apply step changes</button></form>`;
   }
   function editableRow(item = {}) {
     return `<div class="editable-row"><input class="editable-path" aria-label="Editable input field" placeholder="Input field, e.g. destination" value="${esc(item.path || "")}" required><select class="editable-type">${options(
@@ -271,12 +407,55 @@ export function createWorkflowBuilder({
         op: $("#condition-op").value,
         value: parse($("#condition-value").value),
       };
-    if (node.kind === "action") {
+    if (["action", "compensation"].includes(node.kind)) {
       node.connection = $("#node-connection").value;
       node.operation = $("#node-operation").value;
       readBindings(node);
     }
-    if (node.kind === "set") readBindings(node);
+    if (hasBindings.includes(node.kind)) readBindings(node);
+    for (const key of [
+      "pipeline",
+      "event_type",
+      "callback_actor",
+      "reference",
+      "seconds",
+      "workflow",
+      "profile",
+      "compensate",
+      "on_failure",
+    ]) {
+      const control = $("#extra-" + key);
+      if (control)
+        node[key] = key === "seconds" ? Number(control.value) : control.value;
+    }
+    if (node.kind === "compensation")
+      node.depends_on = [
+        ...new Set(
+          [...node.depends_on, node.compensate, node.on_failure].filter(
+            Boolean,
+          ),
+        ),
+      ];
+    if (node.kind === "transform")
+      node.transforms = Object.fromEntries(
+        [...document.querySelectorAll("[data-transform]")]
+          .filter((x) => x.value)
+          .map((x) => [x.dataset.transform, x.value]),
+      );
+    if (node.kind === "callback") {
+      try {
+        node.callback_schema = JSON.parse($("#callback-schema").value);
+        $("#callback-schema").setCustomValidity("");
+      } catch {
+        $("#callback-schema").setCustomValidity("Enter a valid JSON schema");
+        $("#callback-schema").reportValidity();
+        return false;
+      }
+    }
+    if (node.kind === "trigger") {
+      $("#workflow-trigger").value = node.pipeline;
+      $("#workflow-trigger-types").value = node.event_type;
+    }
     if (["approval", "document"].includes(node.kind))
       node.title = $("#node-title").value;
     if (node.kind === "approval") {
@@ -300,7 +479,7 @@ export function createWorkflowBuilder({
     const positions = Object.fromEntries(
       draft.steps.map((node, index) => [
         node.id,
-        node.position && Number.isFinite(node.position.x)
+        Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y)
           ? node.position
           : { x: 40 + (index % 4) * 285, y: 50 + Math.floor(index / 4) * 165 },
       ]),
@@ -317,23 +496,61 @@ export function createWorkflowBuilder({
       .flatMap((node) =>
         node.depends_on
           .filter((id) => positions[id])
-          .map((id) => {
-            const from = positions[id],
-              to = positions[node.id],
-              x1 = from.x + 220,
-              y1 = from.y + 45,
-              x2 = to.x,
-              y2 = to.y + 45;
-            return `<path d="M${x1},${y1} C${x1 + 65},${y1} ${x2 - 65},${y2} ${x2},${y2}"/><circle cx="${x2}" cy="${y2}" r="3"/>`;
-          }),
+          .map(
+            (id) =>
+              `<g data-from="${esc(id)}" data-to="${esc(node.id)}"><path/><circle r="3"/></g>`,
+          ),
       )
       .join("");
-    return `<div class="workflow-world" style="width:${width}px;height:${height}px"><svg class="workflow-edges" width="${width}" height="${height}" aria-label="Step dependencies">${edges}</svg>${draft.steps
+    return `<div class="workflow-world" style="width:${width}px;height:${height}px"><svg class="workflow-edges" width="100%" height="100%" aria-label="Step dependencies">${edges}</svg>${draft.steps
       .map((node) => {
         const p = positions[node.id];
-        return `<article class="workflow-node kind-${node.kind} ${selected === node.id ? "selected" : ""}" data-node="${esc(node.id)}" tabindex="0" role="button" aria-label="Edit ${esc(node.name)}" style="left:${p.x}px;top:${p.y}px"><div class="node-drag-handle" data-drag="${esc(node.id)}" title="Drag to arrange"><span>${icon(node.kind === "approval" ? "check-circle" : node.kind === "document" ? "file" : node.kind === "condition" ? "branch" : "bolt")}${esc(node.kind)}</span><span>⠿</span></div><strong>${esc(node.name)}</strong><small>${esc(node.kind === "action" ? app(node.connection)?.name || node.connection : node.kind === "condition" ? node.condition?.path || "Choose a rule" : node.kind === "approval" ? "Human decision" : node.kind === "document" ? "Partner upload and review" : "Prepare values")}</small></article>`;
+        return `<article class="workflow-node kind-${node.kind} ${selected === node.id ? "selected" : ""}" data-node="${esc(node.id)}" tabindex="0" role="button" aria-label="Edit ${esc(node.name)}" style="left:${p.x}px;top:${p.y}px"><div class="node-drag-handle" data-drag="${esc(node.id)}" title="Drag to arrange"><span>${icon(node.kind === "approval" ? "check-circle" : node.kind === "document" ? "file" : node.kind === "condition" ? "branch" : "bolt")}${esc(node.kind)}</span><span>⠿</span></div><strong>${esc(node.name)}</strong><small>${esc(["action", "compensation"].includes(node.kind) ? app(node.connection)?.name || node.connection : node.kind === "condition" ? node.condition?.path || "Choose a rule" : node.kind === "approval" ? "Human decision" : node.kind === "document" ? "Partner upload and review" : extra[node.kind] || "Prepare values")}</small></article>`;
       })
       .join("")}</div>`;
+  }
+  // Positions and SVG coordinates share the same unscrolled canvas origin.
+  function connectNodes() {
+    const elements = new Map(
+      [...target.querySelectorAll("[data-node]")].map((el) => [
+        el.dataset.node,
+        el,
+      ]),
+    );
+    const links = new Map();
+    for (const group of target.querySelectorAll(".workflow-edges g")) {
+      const { from, to } = group.dataset;
+      const source = elements.get(from),
+        destination = elements.get(to);
+      const path = group.querySelector("path"),
+        dot = group.querySelector("circle");
+      const draw = () => {
+        const x1 = source.offsetLeft + source.offsetWidth;
+        const y1 = source.offsetTop + source.offsetHeight / 2;
+        const x2 = destination.offsetLeft;
+        const y2 = destination.offsetTop + destination.offsetHeight / 2;
+        const bend = Math.min(90, Math.max(28, Math.abs(x2 - x1) * 0.55));
+        path.setAttribute(
+          "d",
+          `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`,
+        );
+        dot.setAttribute("cx", x2);
+        dot.setAttribute("cy", y2);
+      };
+      for (const id of [from, to]) {
+        if (!links.has(id)) links.set(id, []);
+        links.get(id).push(draw);
+      }
+      draw();
+    }
+    const redraw = (id) => links.get(id)?.forEach((draw) => draw());
+    // Opening the builder from Templates can render it before the tab is visible.
+    nodeObserver?.disconnect();
+    nodeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) redraw(entry.target.dataset.node);
+    });
+    for (const element of elements.values()) nodeObserver.observe(element);
+    return redraw;
   }
   function wire() {
     target.querySelectorAll("[data-node]").forEach((element) => {
@@ -351,51 +568,87 @@ export function createWorkflowBuilder({
         }
       };
     });
-    target.querySelectorAll("[data-drag]").forEach(
-      (handle) =>
-        (handle.onpointerdown = (event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.stopPropagation();
-          const id = handle.dataset.drag,
-            node = draft.steps.find((n) => n.id === id),
-            element = target.querySelector(`[data-node="${id}"]`);
-          const start = {
-            x: parseFloat(element.style.left),
-            y: parseFloat(element.style.top),
-            clientX: event.clientX,
-            clientY: event.clientY,
-          };
-          handle.setPointerCapture(event.pointerId);
-          handle.onpointermove = (e) => {
-            node.position = {
-              x: Math.max(
-                5,
-                Math.min(2800, start.x + e.clientX - start.clientX),
-              ),
-              y: Math.max(
-                5,
-                Math.min(2800, start.y + e.clientY - start.clientY),
-              ),
-            };
-            element.style.left = node.position.x + "px";
-            element.style.top = node.position.y + "px";
-          };
-          handle.onpointerup = () => {
-            handle.onpointermove = null;
-            handle.onpointerup = null;
-            paint();
-          };
-        }),
+    const redraw = connectNodes();
+    const canvas = $("#workflow-canvas");
+    const world = canvas.querySelector(".workflow-world");
+    target.querySelectorAll("[data-drag]").forEach((handle) => {
+      handle.onpointerdown = (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.preventDefault();
+        const id = handle.dataset.drag;
+        const node = draft.steps.find((n) => n.id === id);
+        const element = handle.closest("[data-node]");
+        const origin = world.getBoundingClientRect();
+        const dx = event.clientX - origin.left - element.offsetLeft;
+        const dy = event.clientY - origin.top - element.offsetTop;
+        const clamp = (n) => Math.max(5, Math.min(2800, Math.round(n)));
+        let pointer = event;
+        const move = () => {
+          const bounds = world.getBoundingClientRect();
+          const x = clamp(pointer.clientX - bounds.left - dx);
+          const y = clamp(pointer.clientY - bounds.top - dy);
+          node.position = { x, y };
+          element.style.left = x + "px";
+          element.style.top = y + "px";
+          // Never replace the captured element or reset the properties form during a drag.
+          redraw(id);
+        };
+        const finish = (e) => {
+          if (e.pointerId !== event.pointerId) return;
+          canvas.removeEventListener("scroll", move);
+          handle.onpointermove =
+            handle.onpointerup =
+            handle.onpointercancel =
+            handle.onlostpointercapture =
+              null;
+          element.classList.remove("dragging");
+          if (handle.hasPointerCapture(event.pointerId))
+            handle.releasePointerCapture(event.pointerId);
+          if (
+            Number.isFinite(node.position?.x) &&
+            Number.isFinite(node.position?.y)
+          ) {
+            world.style.width =
+              Math.max(
+                world.offsetWidth,
+                node.position.x + element.offsetWidth + 40,
+              ) + "px";
+            world.style.height =
+              Math.max(
+                world.offsetHeight,
+                node.position.y + element.offsetHeight + 24,
+              ) + "px";
+          }
+        };
+        handle.setPointerCapture(event.pointerId);
+        element.classList.add("dragging");
+        handle.onpointermove = (e) => {
+          if (e.pointerId !== event.pointerId) return;
+          pointer = e;
+          move();
+        };
+        canvas.addEventListener("scroll", move);
+        handle.onpointerup =
+          handle.onpointercancel =
+          handle.onlostpointercapture =
+            finish;
+      };
+    });
+    $("#callback-schema")?.addEventListener("input", (e) =>
+      e.target.setCustomValidity(""),
     );
     $("#node-form")?.addEventListener("submit", (event) => {
       event.preventDefault();
-      applyNode();
+      if (applyNode() === false) return;
       toast(
         "Step updated in this draft. Save the workflow revision when ready.",
       );
     });
     $("#remove-node")?.addEventListener("click", () => {
+      if (draft.steps.find((n) => n.id === selected)?.kind === "trigger") {
+        $("#workflow-trigger").value = "";
+        $("#workflow-trigger-types").value = "";
+      }
       draft.steps = draft.steps.filter((node) => node.id !== selected);
       for (const node of draft.steps) {
         node.depends_on = node.depends_on.filter((id) => id !== selected);
@@ -462,6 +715,8 @@ export function createWorkflowBuilder({
   function paint() {
     $("#workflow-canvas").innerHTML = graph();
     $("#workflow-properties").innerHTML = sidePanel();
+    for (const id of ["workflow-trigger", "workflow-trigger-types"])
+      $("#" + id).disabled = draft.steps.some((n) => n.kind === "trigger");
     $("#workflow-step-count").textContent =
       `${draft.steps.length} steps · click a block to edit`;
     wire();
@@ -470,6 +725,7 @@ export function createWorkflowBuilder({
     applyNode(false);
     const kind = $("#add-node-kind").value,
       name = {
+        ...extra,
         condition: "New decision",
         action: "New action",
         approval: "New approval",
@@ -485,7 +741,7 @@ export function createWorkflowBuilder({
       id,
       name,
       kind,
-      depends_on: selected ? [selected] : [],
+      depends_on: selected && kind !== "trigger" ? [selected] : [],
       inputs: {},
       position: {
         x: 50 + (draft.steps.length % 4) * 285,
@@ -494,7 +750,7 @@ export function createWorkflowBuilder({
     };
     if (kind === "condition")
       node.condition = { path: "input.amount", op: "gt", value: 50000 };
-    if (kind === "action") {
+    if (["action", "compensation"].includes(kind)) {
       node.connection = firstApp?.id || "";
       node.operation =
         Object.keys(catalog()?.[firstApp?.profile]?.operations || {})[0] || "";
@@ -569,14 +825,29 @@ export function createWorkflowBuilder({
         ["approval", "Human approval"],
         ["document", "Partner document"],
         ["set", "Prepare values"],
+        ...Object.entries(extra),
       ],
       "action",
-    )}</select><button class="button button-secondary" id="add-node">${icon("plus")}Add step</button><button class="button button-primary" id="save-workflow">Save revision</button></div></div><div class="builder-settings">${field("Workflow ID", `<input id="workflow-id" value="${esc(draft.id)}" pattern="[a-z][a-z0-9_-]{0,63}" required>`)}${field("Business category", `<input id="workflow-category" value="${esc(draft.category || "general")}">`)}${field("Case reference", `<input id="workflow-case-key" value="${esc(draft.case_key)}">`)}${field("Automatic source pipeline", `<input id="workflow-trigger" value="${esc(draft.trigger?.pipeline || "")}" placeholder="Leave empty for manual runs">`)}${field("Event types", `<input id="workflow-trigger-types" value="${esc(draft.trigger?.event_types.join(", ") || "")}" placeholder="order.created">`)}</div><div class="builder-body"><div id="workflow-canvas" class="workflow-canvas" aria-label="Visual workflow graph"></div><aside id="workflow-properties" class="workflow-properties"></aside></div><p class="form-error builder-error" id="workflow-save-error" role="alert" hidden></p></section>`;
+    )}</select><button class="button button-secondary" id="add-node">${icon("plus")}Add step</button><button class="button button-primary" id="save-workflow">Save revision</button></div></div><div class="builder-settings">${field("Workflow ID", `<input id="workflow-id" value="${esc(draft.id)}" pattern="[a-z][a-z0-9_-]{0,63}" required>`)}${field("Business category", `<input id="workflow-category" value="${esc(draft.category || "general")}">`)}${field("Case reference", `<input id="workflow-case-key" value="${esc(draft.case_key)}">`)}${field("Automatic source pipeline", `<input id="workflow-trigger" value="${esc(draft.trigger?.pipeline || "")}" placeholder="Leave empty for manual runs">`)}${field("Event types", `<input id="workflow-trigger-types" value="${esc(draft.trigger?.event_types.join(", ") || "")}" placeholder="order.created">`)}</div><div class="builder-body"><div id="workflow-canvas" class="workflow-canvas" aria-label="Visual workflow graph"></div><div class="panel-resizer" id="properties-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="workflow-properties" aria-label="Resize workflow properties" title="Drag to resize properties. Double-click to reset."></div><aside id="workflow-properties" class="workflow-properties"></aside></div><p class="form-error builder-error" id="workflow-save-error" role="alert" hidden></p></section>`;
+    releasePanel?.();
+    const properties = $("#workflow-properties");
+    releasePanel = resizePanel($("#properties-resizer"), {
+      key: "properties-width",
+      panel: properties,
+      direction: -1,
+      initial: 340,
+      min: 280,
+      maximum: () =>
+        Math.max(
+          280,
+          Math.min(540, properties.parentElement.clientWidth - 340),
+        ),
+    });
     paint();
     $("#add-node").onclick = addNode;
     $("#workflow-inputs").onclick = configureInputs;
     $("#save-workflow").onclick = async () => {
-      applyNode(false);
+      if (applyNode(false) === false) return;
       draft.name = $("#workflow-name").value.trim();
       draft.id = $("#workflow-id").value.trim();
       draft.category = $("#workflow-category").value.trim();
@@ -612,6 +883,8 @@ export function createWorkflowBuilder({
   return {
     open,
     close: () => {
+      releasePanel?.();
+      nodeObserver?.disconnect();
       draft = null;
       selected = null;
       target = null;

@@ -43,6 +43,13 @@ class Worker:
 
     async def execute(self, delivery: dict[str, Any]) -> None:
         config = Destination.model_validate_json(delivery["config"])
+        if config.kind == "application" and config.kind not in self.connectors:
+            from durable_engine.business.connectors import ApplicationConnector
+            from durable_engine.business.store import BusinessStore
+
+            store = await asyncio.to_thread(BusinessStore, self.journal)
+            if config.kind not in self.connectors:
+                self.connectors[config.kind] = ApplicationConnector(store)
         if digest(bytes(delivery["payload"])) != delivery["payload_hash"]:
             await asyncio.to_thread(
                 self.journal.finish, delivery, "failed", "Stored payload integrity check failed"

@@ -5,8 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Partner documents · Durable Engine</title>
     <link rel="icon" href="data:," />
+    <script src="/assets/theme.js"></script>
     <link rel="stylesheet" href="/assets/styles.css" />
     <link rel="stylesheet" href="/assets/business.css" />
+    <link rel="stylesheet" href="/assets/appearance.css">
   </head>
   <body>
     <div class="partner-shell">
@@ -17,7 +19,8 @@
             >durable<span class="brand-engine">PARTNER PORTAL</span></span
           ></a
         >
-        <div>
+        <div class="partner-controls">
+          <button type="button" class="icon-button" id="theme-toggle" aria-label="Toggle color theme"></button>
           <span id="partner-identity"></span>
           <button id="partner-sign-out" class="button button-secondary" hidden>
             Change account

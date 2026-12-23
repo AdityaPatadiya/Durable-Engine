@@ -124,8 +124,38 @@ async def bridge_intellifim(
     return count
 
 
+def fixed_rows(text: TextIOBase, columns: str) -> Iterator[dict[str, Any]]:
+    from durable_engine.config.models import FixedWidthConfig
+    from durable_engine.ingestion.fixed_width import FixedWidthFileReader
+
+    fields = [entry.strip().split(":") for entry in columns.split(",")]
+    if any(len(pair) != 2 or not pair[0] or not pair[1].isdigit() for pair in fields):
+        raise ValueError("Use name:width pairs such as sku:12,quantity:4")
+    names = [field[0] for field in fields]
+    widths = [int(field[1]) for field in fields]
+    if len(set(names)) != len(names) or min(widths) < 1 or sum(widths) > 1048576:
+        raise ValueError("Use distinct field names and positive widths up to 1 MiB total")
+    reader = FixedWidthFileReader(
+        str(getattr(text, "name", "")),
+        fw_config=FixedWidthConfig(column_names=names, column_widths=widths),
+    )
+    for line in text:
+        line = line.rstrip("\r\n")
+        if line.strip():
+            if len(line) != sum(widths):
+                raise ValueError("Line does not match configured widths")
+            yield reader._parse_line(line)
+
+
 def ingest_file(
-    journal: Journal, pipeline: str, path: Path, file_type: str = "auto"
+    journal: Journal,
+    pipeline: str,
+    path: Path,
+    file_type: str = "auto",
+    *,
+    columns: str = "",
+    event_type: str = "file.record",
+    upload: bool = False,
 ) -> dict[str, Any]:
     """Streaming import with a content fingerprint and atomic per-record checkpoint.
 
@@ -134,21 +164,32 @@ def ingest_file(
     """
     resolved = path.resolve(strict=True)
     file_type = resolved.suffix.lstrip(".").lower() if file_type == "auto" else file_type
-    if file_type not in {"csv", "jsonl"}:
-        raise ValueError("Durable file imports support csv and jsonl")
+    if file_type not in {"csv", "jsonl", "fixed_width"}:
+        raise ValueError("Durable file imports support csv, jsonl and fixed_width")
     hasher = hashlib.sha256()
     with resolved.open("rb") as handle:
         before = resolved.stat()
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             hasher.update(chunk)
         fingerprint = hasher.hexdigest()
-        identity = digest(canonical([pipeline, str(resolved), fingerprint, file_type]))
+        if file_type != "fixed_width":
+            columns = ""
+        identity_fields = [pipeline, "upload" if upload else str(resolved), fingerprint, file_type]
+        if columns or event_type != "file.record":
+            identity_fields.extend([columns, event_type])
+        identity = digest(canonical(identity_fields))
         offset = journal.file_offset(identity)
         handle.seek(0)
         import io
 
         text = io.TextIOWrapper(handle, encoding="utf-8-sig", newline="")
-        rows = csv.DictReader(text) if file_type == "csv" else jsonl_rows(text)
+        rows = (
+            csv.DictReader(text)
+            if file_type == "csv"
+            else fixed_rows(text, columns)
+            if file_type == "fixed_width"
+            else jsonl_rows(text)
+        )
         accepted = 0
         skipped = 0
         for number, data in enumerate(rows, 1):
@@ -160,7 +201,7 @@ def ingest_file(
             event = Event(
                 id=str(number),
                 source=f"urn:file:sha256:{fingerprint}",
-                type="file.record",
+                type=event_type,
                 subject=str(data.get("id", data.get("pallet_id", ""))),
                 data=data,
             )

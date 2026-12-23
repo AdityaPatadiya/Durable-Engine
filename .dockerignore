@@ -16,3 +16,4 @@ dlq
 dist
 build
 *.egg-info
+.env*

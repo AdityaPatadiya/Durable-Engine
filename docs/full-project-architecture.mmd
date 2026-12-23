@@ -8,7 +8,7 @@ flowchart TB
     FIM["IntelliFIM Kafka topics<br/>Normalized, correlated, scored and threat events"]
     BRIDGE["Independent Kafka bridge<br/>Stable event identity; optional canonical-schema validation"]
     PG["ProvenanceGuard producer hooks<br/>Sensor packets, alerts and chain feedback"]
-    IMPORT["Durable CSV / JSONL file importer<br/>Content-based identity and resumable offsets"]
+    IMPORT["Durable CSV / JSONL / fixed-width importer<br/>Content-based identity and resumable offsets"]
     PEOPLE["Administrator, manager, operator or viewer"]
     PARTNER["Supplier / partner"]
     APP --> SDK
@@ -34,6 +34,9 @@ flowchart TB
     GUARD --> EVENTAPI
     GUARD --> BIZAPI
     GUARD --> TOOLS
+    BIZAPI --> EXAMPLE["Guided shipment or security example<br/>Temporary journal, simulated review and local delivery receipts"]
+    BIZAPI --> BATCH["Dashboard file batches<br/>Stage rows in SQLite and resume at the last accepted row"]
+    BATCH -->|file.record to managed mock destinations| ENVELOPE
   end
 
   subgraph CONFIG["3. WORKFLOW BUILDER, CONNECTORS AND REUSABLE TEMPLATES"]
@@ -103,7 +106,10 @@ flowchart TB
     APPROVE["Approve with note<br/>Validate permitted edits against saved input schema<br/>Record actor and decision; release dependent steps"]
     REJECT["Reject with note<br/>Stop this run's remaining actions<br/>Earlier completed effects remain recorded"]
     WRESULT{"Application-action outcome"}
-    WRETRY["Scheduled repeat-safe retry<br/>Bounded attempts; saved original request"]
+    LINK["Link delivery IDs to the run, step and case<br/>Wait for every destination and collect receipts"]
+    CHILD["Start child workflow in this case<br/>Return child results to the parent"]
+    PARK["Save timer or callback deadline<br/>Check callback account and schema"]
+    UNDO["Configured compensation<br/>Undo a completed action after failure or rejection"]
     ATTENTION["Run needs attention<br/>Failed / uncertain step; inspect before authorizing retry"]
     ADVANCE["Persist step result and case timeline<br/>Pass result to dependent steps"]
     FINISHED{"All steps completed<br/>or skipped?"}
@@ -122,9 +128,21 @@ flowchart TB
     DECISION -->|Approve / edit and approve| APPROVE --> ADVANCE
     DECISION -->|Reject| REJECT
     WRESULT -->|Success| ADVANCE
-    WRESULT -->|Safe retry| WRETRY --> WCLAIM
+    KIND -->|Transform or join| SET
+    KIND -->|Event trigger| ADVANCE
+    KIND -->|Wait or callback| PARK --> ADVANCE
+    KIND -->|Subworkflow| CHILD --> START
+    COMPLETE -->|Child results| ADVANCE
+    KIND -->|Pipeline fan-out| LINK
+    ACTION --> LINK
+    LINK --> DCLAIM
+    DSUCCESS -->|Linked result| WRESULT
+    DFAIL -->|Linked result| WRESULT
+    ATTENTION -->|Confirmed failure only| UNDO
+    REJECT -->|When configured| UNDO
+    UNDO --> ACTION
     WRESULT -->|Failed / uncertain| ATTENTION
-    ATTENTION -->|Explicitly authorized retry| WCLAIM
+    ATTENTION -->|Inspect failed destinations| RECOVER
     ADVANCE --> FINISHED
     FINISHED -->|More steps| WCLAIM
     FINISHED -->|Yes| COMPLETE
@@ -135,36 +153,67 @@ flowchart TB
     HTTP["Configured external HTTP applications<br/>Custom action paths and URL parameters<br/>Bearer / HMAC; declared receiver idempotency"]
     GITHUB["GitHub issue connector<br/>Investigation title/body to issue<br/>Return issue number and URL as common ticket fields"]
     WEBHOOK["Outbound webhook connector<br/>Send a bound payload to a configured service"]
-    ACTION --> LOCAL
-    ACTION --> HTTP
-    ACTION --> GITHUB
-    ACTION --> WEBHOOK
-    LOCAL --> WRESULT
-    HTTP --> WRESULT
-    GITHUB --> WRESULT
-    WEBHOOK --> WRESULT
+    DADAPTER --> LOCAL
+    DADAPTER --> HTTP
+    DADAPTER --> GITHUB
+    DADAPTER --> WEBHOOK
+    LOCAL --> DRESULT
+    HTTP --> DRESULT
+    GITHUB --> DRESULT
+    WEBHOOK --> DRESULT
     APPCFG -.-> ACTION
   end
 
-  subgraph DOCUMENTS["8. PARTNER DOCUMENT EXCHANGE AND INVOICE REVIEW"]
-    REQUEST["Document workflow step<br/>Create request scoped to case, supplier and purchase order<br/>Wait for reviewed document fields"]
+  subgraph DOCUMENTS["8. PARTNER DOCUMENT EXCHANGE AND VERIFICATION"]
+    REQUEST["Document workflow step<br/>Create request scoped to case, partner and reference<br/>Wait for reviewed document fields"]
     UPLOAD["Partner or internal upload<br/>Check case / supplier ownership, file type, size and workspace quota<br/>Save original file, content hash and metadata"]
     EXTRACT["Resource-bounded extraction subprocess<br/>PDF text: pypdf; scanned PDF / image: Poppler and Tesseract<br/>Structured JSON / CSV and labeled text invoices"]
-    MATCH["Validate invoice against immutable purchase order<br/>Supplier, currency, total, SKU, quantity and unit price"]
-    DOCREVIEW["Human invoice review<br/>Download original; inspect extraction; correct fields; recheck PO<br/>Extraction failures remain available for manual field entry"]
+    MATCH["Apply the frozen verification profile<br/>Invoices and orders match purchase order lines and totals<br/>Reports and receipts match reference, schema and rules"]
+    KIND -->|Verify structured fields| CHECK["Check profile and reference"] -->|Valid| ADVANCE
+    CHECK -->|Invalid| ATTENTION
+    DOCREVIEW["Human document review<br/>Download original; inspect extraction; correct fields; recheck PO<br/>Extraction failures remain available for manual field entry"]
     DOCDECIDE{"Review decision"}
-    RELEASE["Approve only a valid matching invoice<br/>Record reviewer and note; fulfill request<br/>Pass reviewed fields to the next workflow step"]
+    RELEASE["Approve only a valid matching document<br/>Record reviewer and note; fulfill request<br/>Pass reviewed fields to the next workflow step"]
     PO["Purchase-order form and API<br/>Create immutable supplier purchase orders"]
     KIND -->|Document| REQUEST
     REQUEST -->|Visible only in the supplier's inbox| PORTAL
     BIZAPI -->|Scoped document upload| UPLOAD
-    UPLOAD --> EXTRACT --> MATCH --> DOCREVIEW --> DOCDECIDE
+    BIZAPI -->|Admin| PARTNERCFG[("Supplier email routes and GSTIN requirements")]
+    IMAP["Read-only IMAP over TLS<br/>Track mailbox UID and validity"] --> MAILMATCH{"One sender, one attachment<br/>and one open partner request?"}
+    BIZAPI -->|Saved email| MAILMATCH
+    PARTNERCFG --> MAILMATCH
+    MAILMATCH -->|Unmatched| MAILHELD["Record reason for operator review"]
+    MAILMATCH -->|Match| MAILDEDUP["Deduplicate message and link document"] --> UPLOAD
+    PARTNERCFG --> GSTREG["Check supplier GSTIN and active ClearTax registration"]
+    GSTREG --> MATCH
+    RELEASE -->|Opted in| DECISIONMAIL[("Decision email queue in SQLite")]
+    DOCDECIDE -->|Rejected and opted in| DECISIONMAIL
+    DECISIONMAIL --> SMTP["SMTP over TLS to configured recipient<br/>Review uncertain delivery before retry"]
+    UPLOAD --> EXTRACT --> MATCH -->|Other documents| DOCREVIEW --> DOCDECIDE
+    EXTRACT -->|Incomplete invoice text| MINILM["Offline MiniLM label and table matching<br/>Show suggested values and source labels"] --> MATCH
+    UPLOAD --> PDFCHECK["Offline PDF signature integrity<br/>Check whole file coverage and signing certificate"]
+    BIZAPI -->|Admin| ISSUERS[("Versioned partner certificate pins in SQLite")]
+    ISSUERS --> PDFCHECK
+    PDFCHECK --> RISK["Screen payment changes, repeated files,<br/>similar numbers and unusual totals"]
+    RISK --> DOCREVIEW
     BIZAPI -->|Review or correct| DOCREVIEW
     DOCREVIEW -->|Correct and recheck| MATCH
-    DOCDECIDE -->|Approve and matched| RELEASE --> ADVANCE
+    DOCDECIDE -->|Approve| SCREEN{"Original bytes and current issuer policy valid?<br/>High risk acknowledged by manager or admin?"}
+    SCREEN -->|Blocked| DOCREVIEW
+    SCREEN -->|Other matching document| RELEASE --> ADVANCE
     DOCDECIDE -->|Reject, request remains open for replacement| REQUEST
     BIZAPI --> PO
+    PO --> RECEIVING["Record accepted goods by SKU<br/>Reject excess quantities and repeated receipt IDs with changed data"]
+    RECEIVING --> GRN[("Warehouse receipts in SQLite<br/>Partial receipts accumulate and voids retain their history")]
     PO -.-> MATCH
+    GRN -->|Active quantities| MATCH
+    MATCH -->|Invoice| DUPCHECK["Check supplier and invoice number, identical files and billed orders"]
+    DUPCHECK --> DOCREVIEW
+    EXTRACT --> VERSIONS["Preserve each extraction<br/>Compare uploads by request and line items by SKU"]
+    VERSIONS --> DOCREVIEW
+    SCREEN -->|Invoice| APGATE{"Recheck goods, duplicates and GST requirements<br/>inside the approval transaction"}
+    APGATE -->|Blocked| DOCREVIEW
+    APGATE -->|Match| RELEASE
   end
 
   subgraph SYNC["9. TWO-WAY APPLICATION SYNCHRONIZATION"]
@@ -186,18 +235,18 @@ flowchart TB
     SYNCSTART --> READBOTH --> COMPARE --> PLAN --> DRYRUN
     DRYRUN -->|Yes| PREVIEW
     DRYRUN -->|No / scheduled execution| APPLY
-    PREVIEW -->|User applies| APPLY --> SYNCRESULT
+    PREVIEW -->|User applies| APPLY
+    APPLY -->|Queue version-checked writes| DCLAIM
+    DRESULT -->|Final sync result| SYNCRESULT
     READBOTH -.-> LOCAL
     READBOTH -.-> HTTP
-    APPLY -.->|Version-checked writes to either application| LOCAL
-    APPLY -.->|Version-checked HTTP writes| HTTP
     SYNCRESULT -->|Manual field differences| SYNCREVIEW --> SYNCDONE
     SYNCRESULT -->|No remaining differences| SYNCDONE
     SYNCRESULT -->|Stale version / uncertain write| SYNCATTENTION
     SYNCATTENTION -->|Start a fresh preview after inspection| SYNCSTART
   end
 
-  subgraph LEGACY["10. ORIGINAL FILE / STREAM FAN-OUT ENGINE - SEPARATE EXECUTION PATH"]
+  subgraph LEGACY["10. STANDALONE FILE AND STREAM CLI"]
     LSOURCE["File readers: CSV, JSONL and fixed-width<br/>Live-source modules: Kafka, webhook, WebSocket and PostgreSQL CDC<br/>Optional dependencies and services required for live sources"]
     LREAD["Read records in batches<br/>Optional file read-position checkpoints"]
     LQUEUE["Bounded per-destination queues<br/>Backpressure; concurrent dispatcher workers"]
@@ -206,9 +255,6 @@ flowchart TB
     LSINK["Configured sinks<br/>REST, gRPC, Kafka / RabbitMQ<br/>Cassandra / ScyllaDB / DynamoDB"]
     DLQ[("Rotating JSONL dead-letter files<br/>Failed record, destination, attempts and error metadata")]
     LREPLAY["Manual DLQ replay CLI<br/>Filter failures and resubmit selected records"]
-    LEGACYUI["Original dashboard demo<br/>Upload/sample runs; charts; destination results; failed-record inspection"]
-    UI --> LEGACYUI
-    LEGACYUI -->|File demo uses mock destinations| LSOURCE
     LSOURCE --> LREAD --> LQUEUE --> LTRANSFORM --> LSEND --> LSINK
     LSEND -->|Retry budget exhausted| DLQ --> LREPLAY --> LREAD
     LQUEUE -->|Slow destinations pause ingestion| LREAD
@@ -247,6 +293,16 @@ flowchart TB
     LAB["Isolated failure lab<br/>Real process termination; lost acknowledgement; receiver deduplication<br/>Payload corruption and recovery assertions"]
     RUNMODE["Local run modes<br/>One Docker container or host process with embedded workers<br/>Optional separate workers sharing the same host journal<br/>Persistent output-directory mount"]
     JOURNAL --> OBSERVE
+    OBSERVE --> HOME["Home and All activity<br/>Workflow, sync, file and delivery history"]
+    JOURNAL --> TRACE["Event explorer<br/>Parents, child events, triggered runs and receipts"]
+    APPCFG --> MAPVIEW["Integration map<br/>Select a workflow, pipeline or sync"]
+    MAPVIEW --> PROJECTS["Optional review workflows<br/>Partner evidence and manager approval"]
+    PROJECTS --> START
+    DADAPTER -->|Authenticated review actions| REVIEWHTTP["Check source event and stable request identity"]
+    REVIEWHTTP --> INVESTIGATE["IntelliFIM events-store<br/>Open and close PostgreSQL investigations"]
+    REVIEWHTTP --> PALLET["ProvenanceGuard inspections<br/>Hold or release the current Redis pallet"]
+    INVESTIGATE -->|Verified receipt| DRESULT
+    PALLET -->|Verified receipt| DRESULT
     LSEND -.-> OBSERVE
     JOURNAL --> VERIFY
     TOOLS --> VERIFY
@@ -257,6 +313,24 @@ flowchart TB
     RUNMODE -.-> SYNCSTART
   end
 
+  subgraph ROUTING["13. BUSINESS EVENTS AND SUBSCRIPTIONS"]
+    STREAM["Transactional event outbox<br/>Persist event, causal path and matching routes together"]
+    SUB["Check filters, map fields and dispatch each target independently"]
+    ROUTEFAIL["Inspect failed routes and retry<br/>Repeated targets and deep chains are blocked"]
+    KIND -->|Publish| STREAM
+    TX -->|Public ingress| STREAM
+    RELEASE -->|Document verified and approved| STREAM
+    ADVANCE -->|Business outcomes| STREAM
+    DSUCCESS --> STREAM
+    DFAIL --> STREAM
+    STREAM --> SUB
+    SUB -->|Workflow| START
+    SUB -->|Pipeline| ROUTE
+    SUB --> ROUTEFAIL
+    STREAM --> JOURNAL
+    STREAM --> CASEVIEW
+  end
+
   classDef external fill:#e9f1fb,stroke:#5c7fa8,color:#203c5a
   classDef storage fill:#fff1da,stroke:#a58549,color:#60491d
   classDef wait fill:#f1eafb,stroke:#8d73ad,color:#4e3869
@@ -264,6 +338,6 @@ flowchart TB
   classDef risk fill:#fbe9e6,stroke:#b77768,color:#713e33
   class APP,FIM,PG,PEOPLE,PARTNER,HTTP,GITHUB,WEBHOOK external
   class OUTBOX,JOURNAL,RECEIVER,FILES,DLQ storage
-  class INBOX,REQUEST,DOCREVIEW,SYNCREVIEW wait
+  class INBOX,REQUEST,DOCREVIEW,SYNCREVIEW,PARK,LINK wait
   class DEDUP,DRESULT,WHEN,KIND,DECISION,WRESULT,FINISHED,DOCDECIDE,SYNCRESULT decision
   class DFAIL,ATTENTION,REJECT risk

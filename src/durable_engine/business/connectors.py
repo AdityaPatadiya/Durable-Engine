@@ -17,7 +17,8 @@ from urllib.parse import quote
 import httpx
 
 from durable_engine.business.store import BusinessStore
-from durable_engine.durable.models import canonical, digest
+from durable_engine.durable.connectors import Outcome
+from durable_engine.durable.models import Destination, canonical, digest
 from durable_engine.durable.rules import bounded_json
 from durable_engine.durable.store import ConflictError
 
@@ -26,6 +27,11 @@ CATALOG: dict[str, Any] = {
         "name": "Warehouse",
         "description": "Inventory availability and reservations",
         "operations": {
+            "stock.release": {
+                "name": "Release reservation",
+                "fields": ["reservation_id"],
+                "outputs": ["reservation_id", "status"],
+            },
             "stock.check": {
                 "name": "Check stock",
                 "fields": ["sku", "quantity"],
@@ -73,6 +79,11 @@ CATALOG: dict[str, Any] = {
         "name": "Ticketing",
         "description": "Investigation and exception tickets",
         "operations": {
+            "ticket.close": {
+                "name": "Close reviewed ticket",
+                "fields": ["ticket_id", "verdict"],
+                "outputs": ["ticket_id", "status", "verdict"],
+            },
             "ticket.create": {
                 "name": "Create ticket",
                 "fields": ["title", "description", "severity"],
@@ -98,6 +109,11 @@ CATALOG: dict[str, Any] = {
                 "name": "Create shipment",
                 "fields": ["order_id", "reservation_id", "address"],
                 "outputs": ["shipment_id", "status"],
+            },
+            "shipment.decision": {
+                "name": "Hold or release a pallet",
+                "fields": ["pallet_id", "decision", "reason"],
+                "outputs": ["instruction_id", "status", "pallet_id"],
             },
             "shipment.change": {
                 "name": "Approve shipment change",
@@ -296,6 +312,10 @@ def local_action(
             if receipt["request_hash"] != request_hash:
                 raise ConflictError("Action identity already belongs to different input")
             return dict(json.loads(receipt["output"]))
+        if operation == "invoice.register":
+            from durable_engine.business.payables import check_registration
+
+            check_registration(db, data)
         if operation == "records.list":
             output = {"records": records(db, connection_id, str(data["collection"]))}
         elif operation == "records.put":
@@ -309,6 +329,57 @@ def local_action(
                     int(data["expected_version"]),
                 )
             }
+        elif operation == "ticket.close":
+            ticket = db.execute(
+                "SELECT body,version FROM app_records WHERE connection_id=? "
+                "AND collection='tickets' AND id=?",
+                (connection_id, data["ticket_id"]),
+            ).fetchone()
+            if not ticket or json.loads(ticket["body"])["status"] != "open":
+                raise ConflictError("The ticket is missing or already closed")
+            output = {**json.loads(ticket["body"]), "verdict": data["verdict"], "status": "closed"}
+            put_record(db, connection_id, "tickets", data["ticket_id"], output, ticket["version"])
+        elif operation == "shipment.decision":
+            if data["decision"] not in {"hold", "release"}:
+                raise ValueError("Select hold or release")
+            pallet = str(data["pallet_id"])
+            old = db.execute(
+                "SELECT version FROM app_records WHERE connection_id=? "
+                "AND collection='pallets' AND id=?",
+                (connection_id, pallet),
+            ).fetchone()
+            identifier = "INS-" + uuid.uuid4().hex[:10].upper()
+            output = {
+                **data,
+                "instruction_id": identifier,
+                "status": "held" if data["decision"] == "hold" else "released",
+            }
+            put_record(db, connection_id, "instructions", identifier, output, 0)
+            put_record(db, connection_id, "pallets", pallet, output, old[0] if old else 0)
+        elif operation == "stock.release":
+
+            def read_record(collection: str, identifier: str) -> sqlite3.Row:
+                record = db.execute(
+                    "SELECT * FROM app_records WHERE connection_id=? AND collection=? AND id=?",
+                    (connection_id, collection, identifier),
+                ).fetchone()
+                if not record:
+                    raise ValueError("Record not found")
+                assert isinstance(record, sqlite3.Row)
+                return record
+
+            rid = str(data["reservation_id"])
+            reserved = read_record("reservations", rid)
+            output = json.loads(reserved["body"])
+            if output["status"] == "reserved":
+                item = read_record("inventory", output["sku"])
+                inventory = json.loads(item["body"])
+                inventory["quantity"] += output["quantity"]
+                put_record(
+                    db, connection_id, "inventory", output["sku"], inventory, item["version"]
+                )
+                output["status"] = "released"
+                put_record(db, connection_id, "reservations", rid, output, reserved["version"])
         elif operation in {"stock.check", "stock.reserve"}:
             sku = str(data["sku"])
             quantity = data["quantity"]
@@ -445,6 +516,24 @@ class Actions:
                         output = json.loads(result) if result else {}
                     except ValueError:
                         output = {"text": result.decode("utf-8", errors="replace")}
+                    expected = {
+                        "review.open": "open",
+                        "review.close": "closed",
+                        "review.pallet": "held"
+                        if request["inputs"].get("decision") == "hold"
+                        else "released",
+                    }
+                    if request["operation"] in expected and (
+                        not isinstance(output, dict)
+                        or output.get("delivery_id") != key
+                        or output.get("status") != expected[request["operation"]]
+                        or any(output.get(k) != v for k, v in request["inputs"].items())
+                    ):
+                        return ActionResult(
+                            "uncertain",
+                            error="Missing or mismatched review receipt",
+                            ambiguous=True,
+                        )
                     if connection["profile"] == "github" and isinstance(output, dict):
                         output = {
                             **output,
@@ -475,3 +564,29 @@ class Actions:
 
     async def close(self) -> None:
         await self.client.aclose()
+
+
+class ApplicationConnector:
+    """Dispatch only private, journal-created application requests."""
+
+    def __init__(self, store: BusinessStore):
+        self.actions = Actions(store)
+
+    async def send(self, delivery: dict[str, Any], config: Destination) -> Outcome:
+        payload = json.loads(delivery["payload"])
+        result = await self.actions.execute(
+            payload["connection"], payload["request"], payload["key"]
+        )
+        try:
+            bounded_json(result.output)
+        except ValueError:
+            return Outcome("uncertain", "Invalid application response", ambiguous=True)
+        return Outcome(
+            "succeeded" if result.state == "completed" else result.state,
+            result.error,
+            receipt={"output": result.output},
+            ambiguous=result.ambiguous,
+        )
+
+    async def close(self) -> None:
+        await self.actions.close()

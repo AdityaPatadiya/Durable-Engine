@@ -1,0 +1,28 @@
+From: billing@rivermill.example
+To: invoices@buyer.example
+Subject: Training invoice RM-207 [PO: PO-751]
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============2259706330298767440=="
+
+--===============2259706330298767440==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Fictional training document for a disposable local workspace. No payment is d=
+ue.
+
+--===============2259706330298767440==
+Content-Type: application/json
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="RM-207.json"
+MIME-Version: 1.0
+
+ewogICJpbnZvaWNlX251bWJlciI6ICJSTS0yMDciLAogICJwb19udW1iZXIiOiAiUE8tNzUxIiwK
+ICAic3VwcGxpZXJfaWQiOiAicml2ZXJtaWxsIiwKICAiY3VycmVuY3kiOiAiSU5SIiwKICAidG90
+YWwiOiAiMTUwMC4wMCIsCiAgIml0ZW1zIjogWwogICAgewogICAgICAic2t1IjogIlJPTEwtNCIs
+CiAgICAgICJxdWFudGl0eSI6IDEwLAogICAgICAidW5pdF9wcmljZSI6ICIxMDAuMDAiCiAgICB9
+LAogICAgewogICAgICAic2t1IjogIkJPWC01IiwKICAgICAgInF1YW50aXR5IjogMSwKICAgICAg
+InVuaXRfcHJpY2UiOiAiNTAwLjAwIgogICAgfQogIF0sCiAgInN1cHBsaWVyX2dzdGluIjogIjI3
+QUJDREUxMjM0RjFaMCIKfQ==
+
+--===============2259706330298767440==--

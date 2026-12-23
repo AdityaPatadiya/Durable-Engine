@@ -80,7 +80,9 @@ class Event(BaseModel):
 class Destination(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
-    kind: Literal["mock", "http", "sqlite", "kafka", "grpc", "mq", "widecolumn"] = "sqlite"
+    kind: Literal["application", "mock", "http", "sqlite", "kafka", "grpc", "mq", "widecolumn"] = (
+        "sqlite"
+    )
     endpoint: str = Field(default="", max_length=2000)
     format: Literal["cloudevents", "raw", "json", "protobuf", "xml", "avro", "cql_map"] = (
         "cloudevents"
@@ -101,6 +103,7 @@ class Destination(BaseModel):
     event_types: list[str] = Field(default_factory=list, max_length=100)
     when: Condition | None = None
     # Repeatable fault simulation: fail the first N attempts of EACH delivery.
+    mock_error_rate: float = Field(default=0, ge=0, le=1)
     fail_first: int = Field(default=0, ge=0, le=20)
     mock_latency_ms: int = Field(default=10, ge=0, le=5000)
     grpc_service: str = "durable_engine.RecordService"
@@ -126,7 +129,10 @@ class Destination(BaseModel):
             raise ValueError("A live connector requires an endpoint")
         if self.kind == "kafka" and not self.topic:
             raise ValueError("A Kafka destination requires a topic")
-        if self.kind not in {"http", "sqlite", "mock"} and self.idempotency != "none":
+        if (
+            self.kind not in {"http", "sqlite", "mock", "application"}
+            and self.idempotency != "none"
+        ):
             raise ValueError(
                 "Receipt/key recovery is currently supported by HTTP and local receivers only"
             )

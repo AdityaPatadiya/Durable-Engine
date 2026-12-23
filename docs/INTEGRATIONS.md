@@ -10,9 +10,9 @@ Repository inspected: sibling `../IntelliFIM`.
 
 Existing contract: `data-plane/schemas/src/intellifim_schemas/`, canonical events
 published to `events.normalized`, and optional correlation/scoring/threat topics.
-The events-store HTTP API exposes reads, so this integration uses Kafka rather
-than inventing a write endpoint. No normalizer, scoring code, detection rule,
-frontend or security response was modified.
+The bridge reads Kafka. The optional review endpoints in events-store record
+investigation outcomes and the Incident Management page displays them.
+Security enforcement and scoring remain independent.
 
 From Durable-Engine, using Python 3.12+ for IntelliFIM's schema package:
 
@@ -56,9 +56,7 @@ terminal if configured on the engine. An output Kafka topic must differ from
 subscribed source topics to avoid a loop. Real validation used an isolated,
 disposable broker, not IntelliFIM's project data or running security services.
 
-A setup note was added at
-`../IntelliFIM/integrations/durable-engine/README.md`. No IntelliFIM service code
-was changed.
+See also `../IntelliFIM/integrations/durable-engine/README.md`.
 
 ## ProvenanceGuard
 
@@ -196,3 +194,52 @@ For a new specialized transport, implement the asynchronous Connector protocol
 connector map, extending destination validation for a new kind. Persist bytes
 before sending and preserve the uncertainty boundary. Do not wrap an arbitrary
 side effect in a success result before its actual acknowledgement.
+
+## Return approved decisions
+
+The two review workflows are optional. The guided examples use a temporary database and simulated reviewers. Installing the manual examples writes to local receivers. Use the following setup for decisions that actually change a sibling application's records.
+
+1. Choose a separate service token for each integration. Set it on the receiving service and the engine. Configure the base URL on the engine. Keep values in the environment and out of workflow fields. Use HTTPS across hosts.
+2. Start or recreate the relevant services after setting their environment. The simplest local setup uses the engine on the host with `.venv/bin/durable-engine serve`. Keep the engine on loopback and enable workspace authentication when sharing access.
+3. As administrator, open **Integration map → Connection setup** for the service. Enter the partner ID authorized to submit reports. Setup saves the review workflow, HTTP connection and subscription. It also creates a SQLite archive pipeline if needed. An enabled integration indicates configuration, not receiver health. Check the confirmation step on a real run.
+4. Configure the source to use the matching pipeline below. Each accepted alert has a case. The assigned partner submits evidence, a reviewer validates it, and a manager approves the next action. Open the case to inspect the actual receipt. Rejection stops the action. A failed confirmation requires investigation before retry.
+
+| Setting | IntelliFIM | ProvenanceGuard |
+| --- | --- | --- |
+| Engine base URL when both run on the host | `INTELLIFIM_REVIEW_URL=http://127.0.0.1:8400` | `PROVENANCEGUARD_REVIEW_URL=http://127.0.0.1:5000` |
+| Shared service token | `INTELLIFIM_REVIEW_TOKEN` | `PROVENANCEGUARD_REVIEW_TOKEN` |
+| Receiver | Rebuild IntelliFIM events-store and the admin console | Start `python dashboard/app.py` from ProvenanceGuard with the same Redis database as the agent |
+| Input pipeline | `intellifim-review` | `provenanceguard-review` |
+| Report | Host ID, analyst, findings and verdict | Pallet ID, inspector and hold or release decision |
+| Confirmation | PostgreSQL investigation status in Incident Management | Redis pallet state and local inspections dashboard |
+| Published after confirmation | `security.reviewed` | `shipment.reviewed` |
+
+The dashboard compose file forwards these four variables. From Docker use a reachable service address. A container's loopback is its own. For IntelliFIM on the default Compose network, join the dashboard container to `intellifim-dataplane_bus` and use `http://events-store:8400`. For a host receiver, `host.docker.internal` is mapped to the Docker host gateway. Bind the receiver to a reachable private interface and restrict access. ProvenanceGuard defaults to loopback and accepts `REVIEW_BIND_HOST`. Its pallet listing is local only.
+
+### IntelliFIM review
+
+Start the bridge in the engine repository after installing the Kafka and schema dependencies described above. Use a dedicated consumer group when running the archive and review bridges concurrently. Check the group's starting offsets before using a populated topic.
+
+```bash
+.venv/bin/durable-engine bridge-intellifim --pipeline intellifim-review \
+  --topic events.normalized --group durable-review-v1 --validate-schema
+```
+
+The receiver checks the archived event UUID and host before opening an investigation. The engine retries if archiving is delayed. A confirmed close must match the run and ticket. Closing an investigation records the verdict independently of any enforcement approval. Rejected reviews leave the investigation open.
+
+### ProvenanceGuard review
+
+Set `DURABLE_ENGINE_PIPELINE=provenanceguard-review` on the simple agent along with the engine URL and any engine credentials. Use a dedicated `DURABLE_ENGINE_OUTBOX` for new review traffic. The agent and dashboard share `PALLET_STATE_REDIS_URL` (default `redis://localhost:6379/1`). The receiver applies the decision only to the current alert and publishes on `inspection_decisions`. A later alert needs a new review. The decision records a hold or release in software. Physical movement and blockchain confirmation remain separate.
+
+### Test the feedback paths
+
+Use the sibling checkouts, Docker, the local SDK, Python 3.12 and IntelliFIM schemas. Install the receiver dependencies into a test environment.
+
+```bash
+.venv/bin/python -m pip install -e '.[test,kafka]' -e clients/python -e ../IntelliFIM/data-plane/schemas \
+  redis flask asyncpg fastapi uvicorn 'python-jose[cryptography]' prometheus-fastapi-instrumentator
+bash scripts/validate_feedback.sh
+bash scripts/validate_live.sh
+```
+
+The feedback check runs the actual HTTP receivers against temporary PostgreSQL and Redis containers. It exercises the canonical event adapter, the pallet producer outbox, both reviews, the service credentials, duplicate delivery and conflicting requests. The other check runs the isolated Kafka, Redis and gRPC journeys. Neither uses existing project records.

@@ -9,8 +9,14 @@ When an outcome cannot be established, the engine keeps that uncertainty visible
 instead of silently assuming a request never happened.
 
 Build conditional workflows, connect application actions, collect approvals,
-review partner invoices and synchronize selected application data. Follow each
+verify partner documents and synchronize selected application data. Follow each
 order, shipment or incident in one business case.
+
+**[Try a shipment inspection or incident investigation](docs/UNIFIED_EXECUTION.md)**.
+Select **Shipment inspection** or **Security investigation** on Home to see a live
+example in a temporary workspace. Use **Event routing → Install local examples**
+for a hands-on review. File batches, workflow actions, fan-out jobs and sync
+writes share the delivery ledger.
 
 ![Visual workflow builder](docs/images/workflow-builder.png)
 
@@ -22,7 +28,7 @@ ProvenanceGuard projects, plus a real order-service receiver example.
 
 This is a single-host engineering project with measured recovery experiments.
 It does not claim a production uptime SLA or universal exactly-once delivery.
-The original file fan-out engine and its dashboard demo remain available.
+The standalone file engine remains available through the original CLI.
 
 ## Run locally
 
@@ -35,11 +41,26 @@ python3.12 -m venv .venv
 .venv/bin/durable-engine serve
 ```
 
-Open **http://127.0.0.1:8088**. Start in **Templates** to install an order
+Open **[Home](http://127.0.0.1:8088)**. Follow runs in **All activity**, trace
+events and receipts in **Event explorer** and configure live review feedback
+in **[Integration map](http://127.0.0.1:8088/#map)**. Start in **Templates** to install an order
 fulfillment flow, shipment-change approval, IntelliFIM investigation ticket,
 supplier-invoice exchange or two-way stock synchronization. Edit connected blocks
 in **Workflows**, review the **Approval inbox**, and track each order/incident in
 **Business cases**. Suppliers upload through **[the partner portal](http://127.0.0.1:8088/partner)**.
+
+Open the **[Verification center](http://127.0.0.1:8088/#documents)** to record
+warehouse receipts, check invoices against ordered and accepted quantities,
+inspect duplicate warnings and compare corrected submissions. See the
+[three-way matching walkthrough](docs/INVOICE_CONTROLS.md).
+**Document screening** shows local AI suggestions, payment-risk signals and
+supplier PDF signature checks. See the [screening walkthrough](docs/DOCUMENT_SCREENING.md)
+for a test invoice, certificate setup and the local model installation command.
+
+Administrators can open **Verification center → Email & GST** to route incoming
+invoices, send approval or rejection emails and require an active supplier GST
+registration. Try the [saved email](examples/payables/rivermill.eml) in a disposable
+workspace using the [partner services guide](docs/PARTNER_SERVICES.md).
 
 The SQLite template library includes five starters. To reuse a saved workflow,
 open **Templates → Save workflow as template**. Order and invoice forms can
@@ -165,7 +186,9 @@ for a separate receiver, or run this example with the host-based engine.
   existing Redis path remains available. Enable with `DURABLE_ENGINE_URL` after
   installing the small client in that project's environment.
 
-Setup, boundaries and exact changed files: [Integration guide](docs/INTEGRATIONS.md).
+Optional feedback sends approved investigation verdicts back to IntelliFIM
+and pallet decisions back to ProvenanceGuard. Follow the
+[setup guide](docs/INTEGRATIONS.md#return-approved-decisions) to enable either service.
 
 ## Commands and API
 

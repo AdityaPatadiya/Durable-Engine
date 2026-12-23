@@ -29,6 +29,11 @@ dependencies = [
     "aiohttp>=3.9,<4.0",
     "aiofiles>=23.0,<25.0",
     "pypdf>=6.0,<8.0",
+    "pyHanko>=0.35.2,<0.36",
+    "cryptography>=43,<52",
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.21,<1.25",
+    "tokenizers>=0.21,<0.23",
     "jsonschema>=4.23,<5.0",
 ]
 

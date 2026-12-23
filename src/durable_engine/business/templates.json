@@ -417,7 +417,7 @@
       "id": "supplier-invoice",
       "name": "Supplier invoice exchange",
       "category": "invoice",
-      "description": "Request an invoice, extract its fields, match a purchase order, obtain review and forward it to accounts.",
+      "description": "Match an invoice against its purchase order and goods receipts, check for duplicates and send the approved invoice to accounts.",
       "case_key": "{{input.reference}}",
       "case_title": "Invoice request {{input.reference}}",
       "input_schema": {

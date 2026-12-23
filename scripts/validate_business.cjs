@@ -66,6 +66,118 @@ const base = process.env.BUSINESS_URL || "http://127.0.0.1:8098";
     return data.runs.find((r) => r.workflow === id);
   }
   try {
+    await page.emulateMedia({ colorScheme: "light" });
+    await install("shipment-change");
+    const width = (selector) =>
+      page.locator(selector).evaluate((el) => el.offsetWidth);
+    async function holdAndMove(selector, dx, dy = 0) {
+      const handle = page.locator(selector);
+      await handle.scrollIntoViewIfNeeded();
+      const box = await handle.boundingBox();
+      const x = box.x + box.width / 2,
+        y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    }
+    // Exercise both endpoints before releasing the pointer, including on a scrolled canvas.
+    await page.locator("#workflow-canvas").evaluate((el) => {
+      el.scrollLeft = 50;
+    });
+    const middle = page.locator('[data-node="instruction"]');
+    const before = await middle.evaluate((el) => el.offsetTop);
+    await holdAndMove('[data-drag="instruction"]', 12, 96);
+    assert.equal(await middle.evaluate((el) => el.offsetTop), before + 96);
+    async function checkLinks() {
+      const gaps = await page
+        .locator(".workflow-edges g")
+        .evaluateAll((groups) =>
+          groups.map((group) => {
+            const path = group.querySelector("path");
+            const start = path
+              .getPointAtLength(0)
+              .matrixTransform(path.getScreenCTM());
+            const end = path
+              .getPointAtLength(path.getTotalLength())
+              .matrixTransform(path.getScreenCTM());
+            const box = (id) =>
+              document
+                .querySelector(`[data-node="${id}"]`)
+                .getBoundingClientRect();
+            const source = box(group.dataset.from),
+              target = box(group.dataset.to);
+            return Math.max(
+              Math.abs(start.x - source.right),
+              Math.abs(end.x - target.left),
+              Math.abs(start.y - source.top - source.height / 2),
+              Math.abs(end.y - target.top - target.height / 2),
+            );
+          }),
+        );
+      assert.equal(gaps.length, 2);
+      assert(
+        gaps.every((gap) => gap < 1),
+        JSON.stringify(gaps),
+      );
+    }
+    await checkLinks();
+    await page.mouse.up();
+    await checkLinks();
+    await page.locator("#save-workflow").click();
+    await page.locator('[data-run-workflow="shipment-change"]').waitFor();
+    const shipmentFlow = await api("/workflows/shipment-change");
+    assert.equal(
+      shipmentFlow.steps.find((s) => s.id === "instruction").position.y,
+      before + 96,
+    );
+    assert.equal(
+      await page
+        .locator(".sidebar")
+        .getByText("Local workspace")
+        .count(),
+      1,
+    );
+    const originalWidth = await width(".sidebar");
+    await holdAndMove("#sidebar-resizer", 56);
+    await page.mouse.up();
+    assert.equal(await width(".sidebar"), originalWidth + 56);
+    await page.click("#theme-toggle");
+    await page.reload();
+    await page.locator('[data-run-workflow="shipment-change"]').waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+    assert.equal(await width(".sidebar"), originalWidth + 56);
+    await page.click("#sidebar-toggle");
+    assert((await width(".sidebar")) < originalWidth);
+    await page.click("#sidebar-toggle");
+    await page.locator("#sidebar-resizer").press("Enter");
+    assert.equal(await width(".sidebar"), originalWidth);
+    await page.click('[data-edit-workflow="shipment-change"]');
+    const inspector = await width("#workflow-properties");
+    await holdAndMove("#properties-resizer", -40);
+    await page.mouse.up();
+    assert.equal(await width("#workflow-properties"), inspector + 40);
+    await checkLinks();
+    await page.locator("#properties-resizer").press("Enter");
+    await page.setViewportSize({ width: 810, height: 800 });
+    assert(
+      await page
+        .locator(".sidebar nav")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await page.goto(base + "/partner");
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+    await page.click("#theme-toggle");
+    assert.equal(
+      await page.locator("html").getAttribute("data-theme"),
+      "light",
+    );
+    await page.setViewportSize({ width: 1500, height: 1050 });
     await install("order-fulfillment");
     assert.equal(await page.locator(".workflow-node").count(), 8);
     assert((await page.locator(".workflow-edges path").count()) > 6);
@@ -309,6 +421,9 @@ const base = process.env.BUSINESS_URL || "http://127.0.0.1:8098";
       JSON.stringify({
         ok: true,
         journeys: [
+          "live drag connectors and saved block positions",
+          "resize and collapse navigation, resize properties, tablet and mobile layouts",
+          "persistent dashboard and partner portal themes",
           "visual builder create and save",
           "publish a saved workflow as a workspace template",
           "select inventory and purchase orders from the database",

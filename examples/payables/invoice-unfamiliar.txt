@@ -1,0 +1,12 @@
+Billing document reference: RM-207
+Buyer order ID: PO-751
+Vendor code: rivermill
+Billing currency: INR
+Balance payable: INR 1,500.00
+
+Units supplied | Material code | Description | Price per unit
+10 | ROLL-4 | Paper | 100.00
+1 | BOX-5 | Carton | 500.00
+
+Training example only. No payment is due.
+Please use our new bank account for payment.
