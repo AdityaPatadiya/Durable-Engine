@@ -97,7 +97,7 @@ class Access:
             return True
         if role == "partner":
             return part.startswith("portal/")
-        if part.startswith("partner-services"):
+        if part.startswith(("partner-services", "invoice-exchange")):
             return False
         if part.startswith("portal/"):
             return False

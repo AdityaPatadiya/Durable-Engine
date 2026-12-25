@@ -122,6 +122,29 @@ class Client:
     def goods_receipts(self, po_number: str) -> dict[str, Any]:
         return self._business("/goods-receipts?po_number=" + quote(po_number, safe=""))
 
+    def invoice_exchange(self) -> dict[str, Any]:
+        return self._business("/invoice-exchange")
+
+    def preview_export(self, document_id: str, mapping: dict[str, Any]) -> dict[str, Any]:
+        return self._business(
+            "/invoice-exchange/" + quote(document_id, safe="") + "/preview", mapping
+        )
+
+    def send_export(
+        self, document_id: str, mapping: dict[str, Any], *, digest: str
+    ) -> dict[str, Any]:
+        """Submit only the previously reviewed preview to the configured ERP."""
+        return self._business(
+            "/invoice-exchange/" + quote(document_id, safe="") + "/send",
+            {**mapping, "digest": digest},
+        )
+
+    def reconcile_export(self, attempt_id: str, *, posted: bool, evidence: str) -> dict[str, Any]:
+        return self._business(
+            "/invoice-exchange/" + quote(attempt_id, safe="") + "/reconcile",
+            {"posted": posted, "evidence": evidence},
+        )
+
     def partner_services(self) -> dict[str, Any]:
         return self._business("/partner-services")
 

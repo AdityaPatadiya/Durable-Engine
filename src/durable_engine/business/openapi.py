@@ -13,7 +13,9 @@ from durable_engine.business.payables import GoodsReceipt
 
 
 def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
+    from durable_engine.business.erp import Export
     from durable_engine.business.events import Subscription
+    from durable_engine.business.exchange import Resolution, Send
     from durable_engine.business.verification import Profile
 
     for model in (
@@ -21,6 +23,9 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
         Workflow,
         SyncConfig,
         GoodsReceipt,
+        Export,
+        Resolution,
+        Send,
         PartnerServices,
         Policy,
         Invoice,
@@ -165,6 +170,17 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
         "required": True,
         "content": {"message/rfc822": {"schema": {"type": "string", "format": "binary"}}},
     }
+    route(
+        "/invoice-exchange", "get", "List approved invoices, ERP destinations and delivery receipts"
+    )
+    route("/invoice-exchange/{id}/preview", "post", "Preview invoice bytes", "Export")
+    route("/invoice-exchange/{id}/send", "post", "Submit a confirmed ERP posting", "Send")
+    route(
+        "/invoice-exchange/{id}/reconcile",
+        "post",
+        "Resolve an uncertain ERP delivery by attempt ID",
+        "Resolution",
+    )
     route("/imports", "post", "Import a text file", "FileImport")
     schemas["Attachment"] = {
         "type": "object",

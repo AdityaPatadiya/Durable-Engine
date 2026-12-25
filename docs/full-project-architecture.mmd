@@ -189,6 +189,7 @@ flowchart TB
     RELEASE -->|Opted in| DECISIONMAIL[("Decision email queue in SQLite")]
     DOCDECIDE -->|Rejected and opted in| DECISIONMAIL
     DECISIONMAIL --> SMTP["SMTP over TLS to configured recipient<br/>Review uncertain delivery before retry"]
+    UPLOAD -->|EDI| INVOIC["UN/EDIFACT D.96A INVOIC<br/>Validate one message, parties, segments and totals"] --> MATCH
     UPLOAD --> EXTRACT --> MATCH -->|Other documents| DOCREVIEW --> DOCDECIDE
     EXTRACT -->|Incomplete invoice text| MINILM["Offline MiniLM label and table matching<br/>Show suggested values and source labels"] --> MATCH
     UPLOAD --> PDFCHECK["Offline PDF signature integrity<br/>Check whole file coverage and signing certificate"]
@@ -214,6 +215,15 @@ flowchart TB
     SCREEN -->|Invoice| APGATE{"Recheck goods, duplicates and GST requirements<br/>inside the approval transaction"}
     APGATE -->|Blocked| DOCREVIEW
     APGATE -->|Match| RELEASE
+    RELEASE -->|Approved invoice| EXCHANGE["Admin previews destination, currency and payload"]
+    EXCHANGE --> FILEEXPORT["Download EDI, XML or JSON"]
+    EXCHANGE -->|Confirm unchanged payload| ERPATTEMPT[("Reserve one ERP posting per invoice")]
+    ERPATTEMPT --> ERPS["SAP Business One purchase invoice<br/>TallyPrime purchase voucher<br/>Zoho Books vendor bill"]
+    ERPS --> ERPRESULT{"Receipt confirmed?"}
+    ERPRESULT -->|Yes| ERPLOG["Store receipt and update case history"]
+    ERPRESULT -->|Uncertain| ERPVERIFY["Check destination records and record evidence"]
+    ERPVERIFY -->|Found| ERPLOG
+    ERPVERIFY -->|Confirmed absent| EXCHANGE
   end
 
   subgraph SYNC["9. TWO-WAY APPLICATION SYNCHRONIZATION"]

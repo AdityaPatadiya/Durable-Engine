@@ -62,6 +62,11 @@ invoices, send approval or rejection emails and require an active supplier GST
 registration. Try the [saved email](examples/payables/rivermill.eml) in a disposable
 workspace using the [partner services guide](docs/PARTNER_SERVICES.md).
 
+Open **Verification center → Invoice exchange** to export approved invoices as
+UN/EDIFACT D.96A, SAP Business One JSON, a TallyPrime XML voucher or a Zoho Books bill.
+The [invoice exchange guide](docs/INVOICE_EXCHANGE.md) covers the sample invoice,
+optional ERP connections, delivery history and recovery.
+
 The SQLite template library includes five starters. To reuse a saved workflow,
 open **Templates → Save workflow as template**. Order and invoice forms can
 use your saved products and purchase orders. Set `DURABLE_ENGINE_EXAMPLES=0`

@@ -13,7 +13,7 @@ from email.parser import BytesParser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from durable_engine.business import partner_services
+from durable_engine.business import edi, partner_services
 from durable_engine.durable.store import ConflictError, Journal
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS mailbox_cursor(
 """
 MAX_MESSAGE = 15 * 1024**2
 MAX_FILE = 10 * 1024**2
-EXTENSIONS = {".pdf", ".txt", ".json", ".csv", ".png", ".jpg", ".jpeg"}
+EXTENSIONS = {".pdf", ".txt", ".json", ".csv", ".png", ".jpg", ".jpeg"} | edi.EXTENSIONS
 
 
 class MailRejectedError(ValueError):
@@ -75,7 +75,7 @@ def parse(raw: bytes) -> tuple[str, str, str, str, bytes]:
             or not filename.isprintable()
             or Path(filename).suffix.lower() not in EXTENSIONS
         ):
-            raise MailRejectedError("Use a named PDF, image, JSON, CSV or text attachment")
+            raise MailRejectedError("Use a named EDI, PDF, image, JSON, CSV or text attachment")
         content = part.get_payload(decode=True)
         if part.defects or not isinstance(content, bytes) or not 0 < len(content) <= MAX_FILE:
             raise MailRejectedError("Invalid attachment or attachment over 10 MiB")

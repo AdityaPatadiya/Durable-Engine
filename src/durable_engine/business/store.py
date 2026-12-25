@@ -334,6 +334,8 @@ def enqueue_triggers(
 
 class BusinessStore:
     def __init__(self, journal: Journal):
+        from durable_engine.business import exchange
+
         self.journal = journal
         with journal.transaction() as db:
             for statement in (
@@ -344,6 +346,7 @@ class BusinessStore:
                 + authenticity.SCHEMA
                 + mail.SCHEMA
                 + partner_services.SCHEMA
+                + exchange.SCHEMA
             ).split(";"):
                 if statement.strip():
                     db.execute(statement)

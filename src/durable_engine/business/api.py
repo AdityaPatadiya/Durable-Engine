@@ -17,7 +17,9 @@ from durable_engine.business import (
     attachments,
     authenticity,
     documents,
+    erp,
     events,
+    exchange,
     execution,
     invoice_ai,
     mail,
@@ -425,6 +427,30 @@ def install(app: web.Application, journal: Journal, run_worker: bool) -> None:
             result = partner_services.registration(journal.db, gstin)
         return web.json_response(result)
 
+    async def exchange_overview(request: web.Request) -> web.Response:
+        with journal.lock:
+            result = exchange.overview(journal.db)
+        return web.json_response(result)
+
+    async def preview_export(request: web.Request) -> web.Response:
+        mapping = erp.Export.model_validate(await request.json())
+        with journal.lock:
+            row = exchange.document(journal.db, request.match_info["id"])
+        return web.json_response(erp.render(row, mapping))
+
+    async def send_export(request: web.Request) -> web.Response:
+        body = exchange.Send.model_validate(await request.json())
+        result = await exchange.send(journal, request.match_info["id"], body, actor(request)["id"])
+        return web.json_response(result)
+
+    async def resolve_export(request: web.Request) -> web.Response:
+        evidence = exchange.Resolution.model_validate(await request.json())
+        with journal.transaction() as db:
+            result = exchange.reconcile(
+                db, request.match_info["id"], evidence, actor(request)["id"]
+            )
+        return web.json_response(result)
+
     async def issuers(request: web.Request) -> web.Response:
         if request.method == "POST":
             body = await request.json()
@@ -532,7 +558,7 @@ def install(app: web.Application, journal: Journal, run_worker: bool) -> None:
                     filename = "".join(c for c in filename if ord(c) >= 32)[:200]
                     extension = Path(filename).suffix.lower()
                     if extension not in mail.EXTENSIONS:
-                        raise ValueError("Use a PDF, text, JSON, CSV or image invoice")
+                        raise ValueError("Use EDI, PDF, text, JSON, CSV or image invoice")
                     path = uploads / (uuid.uuid4().hex + extension)
                     media = part.headers.get("Content-Type", media)
                     with path.open("xb") as handle:
@@ -922,6 +948,10 @@ def install(app: web.Application, journal: Journal, run_worker: bool) -> None:
     app.router.add_post(PREFIX + "/partner-services/check", check_mailbox)
     app.router.add_post(PREFIX + "/partner-services/gst", gst_lookup)
     app.router.add_post(PREFIX + "/partner-services/mail/{id}/retry", retry_delivery)
+    app.router.add_get(PREFIX + "/invoice-exchange", exchange_overview)
+    app.router.add_post(PREFIX + "/invoice-exchange/{id}/preview", preview_export)
+    app.router.add_post(PREFIX + "/invoice-exchange/{id}/send", send_export)
+    app.router.add_post(PREFIX + "/invoice-exchange/{id}/reconcile", resolve_export)
     app.router.add_get(PREFIX + "/document-issuers", issuers)
     app.router.add_post(PREFIX + "/document-issuers", issuers)
     app.router.add_get(PREFIX + "/documents", document_list)

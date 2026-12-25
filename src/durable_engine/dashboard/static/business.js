@@ -1,3 +1,4 @@
+import { invoiceExchange } from "./invoice-exchange.js";
 import { partnerServicesView } from "./partner-services.js";
 import { intelligenceView } from "./intelligence.js";
 import { payablesView } from "./payables.js";
@@ -195,7 +196,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
   function renderDocuments() {
     $("#page-documents").innerHTML =
       tools(
-        `${state.example.po_number ? button("Sample invoice · " + esc(state.example.po_number), 'data-business="sample-invoice"') : ""}${button("Purchase orders", 'data-business="purchase-orders"')}${button("Upload document", 'data-business="upload"', "primary")}`,
+        `${state.example.po_number ? button("Sample invoice · " + esc(state.example.po_number), 'data-business="sample-invoice"') : ""}${canEdit() ? button("Invoice exchange", 'data-exchange="all"') : ""}${button("Purchase orders", 'data-business="purchase-orders"')}${button("Upload document", 'data-business="upload"', "primary")}`,
       ) +
       intelligence.overview() +
       payables.overview() +
@@ -428,6 +429,18 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     toast,
     refresh,
     openRun,
+  });
+  const exchange = invoiceExchange({
+    request,
+    esc,
+    button,
+    field,
+    badge,
+    dialog,
+    json,
+    date,
+    errorIn,
+    toast,
   });
   const services = partnerServicesView({
     state,
@@ -1207,7 +1220,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       invoice ? readInvoice(panel) : workspace.readReport(panel, doc);
     const panel = dialog(
       invoice ? "Invoice review" : "Document review",
-      `<div class="detail-summary">${badge(doc.state)}<strong>${esc(doc.filename)}</strong><span>${esc(doc.partner_id)}</span>${doc.actor?.startsWith("email:") ? badge("email") : ""}${payables.versionsButton(doc.id)}</div><div id="ap-match-panel"></div><div class="document-review-grid"><section><h3>Extracted ${esc(doc.validation.profile || "invoice")} fields</h3><p>Compare the extracted values with the original file. Correct them before approving the document.</p><form id="document-review-form">${invoice ? invoiceFields(doc.extracted) : workspace.report(doc)}<div id="invoice-validation" class="invoice-validation"></div>${editable ? field("Review note", '<textarea id="document-review-note" required rows="3" placeholder="What did you verify or correct?"></textarea>') : ""}<div class="dialog-choice-actions">${button("Download original", `type="button" id="download-original-document"`)}${editable ? `${button(invoice ? "Check three-way match" : "Check document", 'type="button" id="check-invoice"')}${button("Reject document", 'type="button" id="reject-document"')}${button("Approve and release", 'type="submit" id="approve-document"', "primary")}` : ""}</div></form></section><section class="document-source"><h3>Original extracted text</h3><p>${esc(doc.validation.method || "document extraction")} · the original file is retained for review.</p><pre>${esc(doc.raw_text || "No text was extracted. Download the original and enter verified fields manually.")}</pre></section></div>`,
+      `<div class="detail-summary">${badge(doc.state)}<strong>${esc(doc.filename)}</strong><span>${esc(doc.partner_id)}</span>${doc.actor?.startsWith("email:") ? badge("email") : ""}${payables.versionsButton(doc.id)}${canEdit() && invoice && doc.state === "approved" ? button("Export invoice", `data-exchange="${esc(doc.id)}"`) : ""}</div><div id="ap-match-panel"></div><div class="document-review-grid"><section><h3>Extracted ${esc(doc.validation.profile || "invoice")} fields</h3><p>Compare the extracted values with the original file. Correct them before approving the document.</p><form id="document-review-form">${invoice ? invoiceFields(doc.extracted) : workspace.report(doc)}<div id="invoice-validation" class="invoice-validation"></div>${editable ? field("Review note", '<textarea id="document-review-note" required rows="3" placeholder="What did you verify or correct?"></textarea>') : ""}<div class="dialog-choice-actions">${button("Download original", `type="button" id="download-original-document"`)}${editable ? `${button(invoice ? "Check three-way match" : "Check document", 'type="button" id="check-invoice"')}${button("Reject document", 'type="button" id="reject-document"')}${button("Approve and release", 'type="submit" id="approve-document"', "primary")}` : ""}</div></form></section><section class="document-source"><h3>Original extracted text</h3><p>${esc(doc.validation.method || "document extraction")} · the original file is retained for review.</p><pre>${esc(doc.raw_text || "No text was extracted. Download the original and enter verified fields manually.")}</pre></section></div>`,
       true,
     );
     const showValidation = (validation) => {
@@ -1298,7 +1311,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
           candidates.map((c) => [c.id, c.title + " · " + c.partner_id]),
           caseId || candidates[0].id,
         )}</select>`,
-      )}<div id="document-request-field"></div>${field("Document file", '<input id="document-file" type="file" required accept=".pdf,.txt,.csv,.json,.png,.jpg,.jpeg">')}<p>Upload structured JSON, CSV, labeled text or a PDF. Scanned documents use OCR when the optional local tools are installed.</p><p class="footnote">Up to 10 MiB per file. A reviewer checks the file before the workflow continues.</p><button class="button button-primary" type="submit" id="document-upload-submit">Upload and extract</button></form>`,
+      )}<div id="document-request-field"></div>${field("Document file", '<input id="document-file" type="file" required accept=".pdf,.txt,.csv,.json,.png,.jpg,.jpeg,.edi,.edifact">')}<p>Upload EDIFACT INVOIC, JSON, CSV, labeled text or a PDF. Scanned documents use OCR when the optional local tools are installed.</p><p class="footnote">Up to 10 MiB per file. A reviewer checks the file before the workflow continues.</p><button class="button button-primary" type="submit" id="document-upload-submit">Upload and extract</button></form>`,
     );
     async function updateRequest() {
       const c = await request("/cases/" + $("#document-case").value);
@@ -1516,6 +1529,8 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       await refresh();
     }
     try {
+      if (element.dataset.exchange)
+        return await exchange.open(element.dataset.exchange);
       if (element.dataset.services) return await services.open();
       if (element.dataset.issuers) return await intelligence.issuers();
       if (element.hasAttribute("data-receive"))

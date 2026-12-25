@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from durable_engine.business import (
     authenticity,
+    edi,
     invoice_ai,
     mail,
     partner_services,
@@ -107,7 +108,13 @@ def extract_file(path: Path, extension: str, invoice: bool = True) -> dict[str, 
     raw_text = ""
     method = "structured"
     layout = ""
-    if extension == ".json":
+    if extension in edi.EXTENSIONS:
+        if not invoice:
+            raise ValueError("INVOIC requires an invoice request")
+        raw_text = path.read_text(encoding="ascii")
+        data = edi.parse(raw_text)
+        method = "EDIFACT INVOIC D.96A"
+    elif extension == ".json":
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("Document JSON must be an object")
@@ -366,6 +373,8 @@ def intake(
     with store.journal.lock:
         profile, _ = verification.requested(store.journal.db, request_id)
     extraction = extract_bounded(path, extension, profile["id"] == "invoice")
+    if extension in edi.EXTENSIONS and extraction.get("error"):
+        raise ValueError("Invalid EDIFACT invoice. " + extraction["error"])
     signature = authenticity.inspect_file(path, extension)
     if profile["id"] == "invoice":
         partner_services.refresh(store.journal, partner)

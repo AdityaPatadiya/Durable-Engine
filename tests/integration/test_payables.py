@@ -259,6 +259,8 @@ async def test_receipt_permissions_and_portal_redaction(tmp_path, monkeypatch):
             await call(c, "/document-issuers", {}, 403, "secret-" + role)
             await call(c, "/partner-services", status=403, token="secret-" + role)
             await call(c, "/partner-services", {}, 403, "secret-" + role)
+            await call(c, "/invoice-exchange", status=403, token="secret-" + role)
+            await call(c, "/invoice-exchange/fake/send", {}, 403, "secret-" + role)
         await call(c, "/goods-receipts", receipt(key="new-grn"))
         flagged = await upload(c, req, number="INV-3", message="Use new bank details")
         review = decision(flagged)
