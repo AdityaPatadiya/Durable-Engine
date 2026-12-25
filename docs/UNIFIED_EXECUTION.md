@@ -4,15 +4,16 @@ The dashboard, workflow scheduler and delivery workers share the SQLite journal.
 
 ## See the complete path
 
-Open [Home](http://127.0.0.1:8088) as an administrator. Select **Shipment inspection** or **Security investigation**. Each demonstration starts a private journal, runs the scheduler and delivery workers, uploads a sample report and simulates the reviewers. Select a step to read its result. The latest example remains available through `GET /v1/business/tour` until the next example or server restart. Example records never enter the main workspace.
+Open [Engine overview](http://127.0.0.1:8088/#engine) as an administrator (switch on **Settings → Show engine console** to see it in the sidebar). Select **Shipment inspection** or **Security investigation**. Each demonstration starts a private journal, runs the scheduler and delivery workers, uploads a sample report and simulates the reviewers. Select a step to read its result. The latest example remains available through `GET /v1/business/tour` until the next example or server restart. Example records never enter the main workspace.
 
 | Dashboard page | What to look for |
 | --- | --- |
-| Home | Workspace totals and recent activity. The 24-hour chart counts terminal delivery states by last update time. |
+| Home | Invoices to review, approvals waiting, problems caught before payment and recent invoices. |
+| Engine overview | Workspace totals and recent engine activity. The 24-hour chart counts terminal delivery states by last update time. |
 | All activity | Switch between workflows, sync runs, file batches and deliveries. Open an item to inspect it. |
 | Workflows | Open a run for a connected graph with live step states. Select a block to read its output. |
 | Integration map | Select a workflow, pipeline or synchronization. Inspect steps and see which applications use each connection. [Set up live feedback](INTEGRATIONS.md#return-approved-decisions) here. |
-| Verification center | View outstanding requests and required fields. Filter uploads, correct a report, check it again and record the decision. |
+| Invoices | View outstanding requests and required fields. Filter uploads, correct a report, check it again and record the decision. |
 | Event explorer | Search by event type, contents, case or run. Inspect parent events, child events, triggered workflows and delivery receipts. Retry failed routes after correcting their configuration. |
 | File fan-out → Overview | Run a sample or upload a file. Filter the explorer by source `file-fanout` and search for `file.record` to follow a row. |
 
@@ -31,10 +32,10 @@ Start the dashboard with `docker compose -f docker-compose.dashboard.yml up -d -
 | Delivery receipts | Warehouse, carrier, customer, ProvenanceGuard feedback | Compliance, security team, IntelliFIM feedback |
 
 1. In **Event routing → Import file**, choose the pipeline, type the event type and select **jsonl**. Upload the input file from the table. Alternatively, start the corresponding workflow manually with its prefilled values to skip ingestion.
-2. In **Business cases**, open the case. The security flow has already created a ticket. Both flows wait for a document.
-3. Open the [partner portal](http://127.0.0.1:8088/partner). In local admin preview, choose **demo-partner**, find the matching request and upload the report from the table. A signed-in partner sees only their own requests.
-4. In **Verification center**, open **Review**. Change the reference to a different ID and select **Check document** to see a mismatch. Restore the matching value, validate, add a review note and approve. A rejected upload leaves the request open for a replacement.
-5. In **Approval inbox**, check the decision and approve with a note. Rejecting this proposal stops its dependent actions.
+2. In **Orders**, open the case. The security flow has already created a ticket. Both flows wait for a document.
+3. Open the [supplier portal](http://127.0.0.1:8088/partner). In local admin preview, choose **demo-partner**, find the matching request and upload the report from the table. A signed-in partner sees only their own requests.
+4. In **Invoices**, open **Review**. Change the reference to a different ID and select **Check document** to see a mismatch. Restore the matching value, validate, add a review note and approve. A rejected upload leaves the request open for a replacement.
+5. In **Approvals**, check the decision and approve with a note. Rejecting this proposal stops its dependent actions.
 6. Open the case to inspect its timeline, events, destination attempts and receipts. Under **Applications → Local Logistics**, look in **pallets** for the held pallet. To exercise release, start a new manual run for that pallet, change the inspection decision to `release` and repeat the reviews.
 
 These are simulated business scenarios. The examples store records locally and deliver to local SQLite receivers. No external carrier, security provider or sibling application is updated by the example destinations. A receipt confirms the corresponding receiver operation only.

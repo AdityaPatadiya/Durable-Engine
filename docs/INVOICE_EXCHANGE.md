@@ -1,6 +1,6 @@
 # Invoice exchange
 
-Administrators can open **[Verification center](http://127.0.0.1:8088/#documents) → Invoice exchange**. Approved invoices appear here regardless of whether they arrived through the partner portal, a dashboard upload or email. The supplier workflow still registers its local accounting record. An administrator separately previews and confirms any external posting.
+Administrators can open **[Invoices](http://127.0.0.1:8088/#documents) → Invoice exchange**. Approved invoices appear here regardless of whether they arrived through the partner portal, a dashboard upload or email. The supplier workflow still registers its local accounting record. An administrator separately previews and confirms any external posting.
 
 ## Try it without ERP credentials
 

@@ -1,6 +1,29 @@
-# Durable Engine
+# Parakh
 
-**An attachable business automation and event delivery platform.**
+**Check every supplier invoice before you pay it.**
+
+Parakh compares each supplier invoice with its purchase order and the goods
+actually received (three-way match). It flags duplicate invoices, changed payment
+details, unusual totals and GST registration problems, sends the invoice for
+approval, and posts approved invoices to TallyPrime, Zoho Books or SAP Business
+One. Suppliers send invoices through the supplier portal or by email.
+
+It is built for Indian MSMEs that buy from many suppliers (manufacturers,
+distributors and wholesalers) and for the CA firms that keep their books.
+
+The dashboard sidebar shows the product pages: **Home**, **Invoices**,
+**Approvals**, **Orders**, **Approval flows**, **Integrations** and **Settings**.
+Technical pages (delivery ledger, event explorer, event routing, templates,
+connections, two-way sync, failure lab and the file fan-out demo) form the
+**engine console**. Turn it on under **Settings → Show engine console**. Those
+pages stay reachable by URL either way, for example `/#ledger`. Hiding them is a
+navigation choice, not access control.
+
+## Durable Engine underneath
+
+Parakh runs on **Durable Engine**, the workflow and delivery engine in this
+repository. The Python package, the `durable-engine` command and the
+`DURABLE_ENGINE_*` settings keep the engine's name.
 
 Publish an event from your application, deliver it to several services, and keep
 a durable record of each destination's outcome. When a service fails or a worker
@@ -13,7 +36,7 @@ verify partner documents and synchronize selected application data. Follow each
 order, shipment or incident in one business case.
 
 **[Try a shipment inspection or incident investigation](docs/UNIFIED_EXECUTION.md)**.
-Select **Shipment inspection** or **Security investigation** on Home to see a live
+Select **Shipment inspection** or **Security investigation** on **Engine overview** to see a live
 example in a temporary workspace. Use **Event routing → Install local examples**
 for a hands-on review. File batches, workflow actions, fan-out jobs and sync
 writes share the delivery ledger.
@@ -41,15 +64,18 @@ python3.12 -m venv .venv
 .venv/bin/durable-engine serve
 ```
 
-Open **[Home](http://127.0.0.1:8088)**. Follow runs in **All activity**, trace
-events and receipts in **Event explorer** and configure live review feedback
-in **[Integration map](http://127.0.0.1:8088/#map)**. Start in **Templates** to install an order
-fulfillment flow, shipment-change approval, IntelliFIM investigation ticket,
-supplier-invoice exchange or two-way stock synchronization. Edit connected blocks
-in **Workflows**, review the **Approval inbox**, and track each order/incident in
-**Business cases**. Suppliers upload through **[the partner portal](http://127.0.0.1:8088/partner)**.
+Open **[Home](http://127.0.0.1:8088)**, download the sample invoice and follow
+the [invoice walkthrough](docs/BUSINESS_WORKSPACE.md#an-invoice-walkthrough). Review decisions in **Approvals** and follow each
+purchase order in **Orders**. Edit connected blocks in **Approval flows**.
 
-Open the **[Verification center](http://127.0.0.1:8088/#documents)** to record
+With the engine console switched on, follow runs in **All activity**, trace
+events and receipts in **Event explorer**, configure live review feedback in
+**[Integration map](http://127.0.0.1:8088/#map)** and use **Templates** to
+install an order fulfillment flow, shipment-change approval, IntelliFIM
+investigation ticket, supplier-invoice exchange or two-way stock synchronization.
+The engine's guided shipment and security examples are on **Engine overview**. Suppliers upload through **[the supplier portal](http://127.0.0.1:8088/partner)**.
+
+Open **[Invoices](http://127.0.0.1:8088/#documents)** to record
 warehouse receipts, check invoices against ordered and accepted quantities,
 inspect duplicate warnings and compare corrected submissions. See the
 [three-way matching walkthrough](docs/INVOICE_CONTROLS.md).
@@ -57,12 +83,12 @@ inspect duplicate warnings and compare corrected submissions. See the
 supplier PDF signature checks. See the [screening walkthrough](docs/DOCUMENT_SCREENING.md)
 for a test invoice, certificate setup and the local model installation command.
 
-Administrators can open **Verification center → Email & GST** to route incoming
+Administrators can open **Invoices → Email & GST** to route incoming
 invoices, send approval or rejection emails and require an active supplier GST
 registration. Try the [saved email](examples/payables/rivermill.eml) in a disposable
 workspace using the [partner services guide](docs/PARTNER_SERVICES.md).
 
-Open **Verification center → Invoice exchange** to export approved invoices as
+Open **Invoices → Invoice exchange** to export approved invoices as
 UN/EDIFACT D.96A, SAP Business One JSON, a TallyPrime XML voucher or a Zoho Books bill.
 The [invoice exchange guide](docs/INVOICE_EXCHANGE.md) covers the sample invoice,
 optional ERP connections, delivery history and recovery.

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8fa">
-  <meta name="description" content="Run and observe your Durable Engine data pipelines.">
-  <title>Overview · Durable Engine</title>
+  <meta name="description" content="Parakh checks every supplier invoice against the purchase order and the goods received before you pay.">
+  <title>Home · Parakh</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <script src="/assets/theme.js"></script>
   <link rel="stylesheet" href="/assets/styles.css">
@@ -17,48 +17,49 @@
 <body>
   <div class="app-shell">
     <aside id="sidebar" class="sidebar" aria-label="Main navigation">
-      <a class="brand" href="#home" aria-label="Durable Engine home"><span class="brand-symbol">d<span>·</span></span><span>durable<span class="brand-engine">ENGINE</span></span></a>
+      <a class="brand" href="#home" aria-label="Parakh home"><span class="brand-symbol">p<span>·</span></span><span>parakh<span class="brand-engine">INVOICE CHECKS</span></span></a>
       <nav>
-        <div class="nav-label">WORKSPACE</div>
+        <div class="nav-label">INVOICES</div>
         <a href="#home" class="nav-link" data-page="home"><i data-icon="grid"></i>Home</a>
-        <a href="#activity" class="nav-link" data-page="activity"><i data-icon="activity"></i>All activity</a>
-        <a href="#approvals" class="nav-link" data-page="approvals"><i data-icon="check-circle"></i>Approval inbox<span class="nav-count" id="business-approval-count">0</span></a>
-        <a href="#cases" class="nav-link" data-page="cases"><i data-icon="layers"></i>Business cases</a>
-        <a href="#documents" class="nav-link" data-page="documents"><i data-icon="file"></i>Verification center</a>
-        <div class="nav-label">AUTOMATION</div>
-        <a href="#workflows" class="nav-link" data-page="workflows"><i data-icon="branch"></i>Workflows</a>
-        <a href="#templates" class="nav-link" data-page="templates"><i data-icon="sparkles"></i>Templates</a>
-        <a href="#routing" class="nav-link" data-page="routing"><i data-icon="branch"></i>Event routing</a>
-        <a href="#synchronization" class="nav-link" data-page="synchronization"><i data-icon="activity"></i>Two-way sync</a>
-        <div class="nav-label">INTEGRATIONS</div>
-        <a href="#map" class="nav-link" data-page="map"><i data-icon="branch"></i>Integration map</a>
-        <a href="#applications" class="nav-link" data-page="applications"><i data-icon="globe"></i>Applications</a>
-        <a href="#connections" class="nav-link" data-page="connections"><i data-icon="branch"></i>Connections</a>
-        <a href="#explorer" class="nav-link" data-page="explorer"><i data-icon="search"></i>Event explorer</a>
-        <a href="#ledger" class="nav-link" data-page="ledger"><i data-icon="database"></i>Delivery ledger</a>
-        <div class="nav-label">FILE FAN-OUT</div>
-        <a href="#overview" class="nav-link" data-page="overview"><i data-icon="grid"></i>Overview</a>
-        <a href="#runs" class="nav-link" data-page="runs"><i data-icon="layers"></i>Pipeline runs<span class="nav-count" id="run-count">0</span></a>
-        <a href="#destinations" class="nav-link" data-page="destinations"><i data-icon="branch"></i>Destinations</a>
-        <a href="#failures" class="nav-link" data-page="failures"><i data-icon="inbox"></i>Dead-letter queue<span class="nav-count" id="dlq-count">0</span></a>
-        <div class="nav-label">RESOURCES</div>
-        <a href="#lab" class="nav-link" data-page="lab"><i data-icon="flask"></i>Failure lab</a>
-        <a href="#guide" class="nav-link" data-page="guide"><i data-icon="book"></i>Quick guide<i class="nav-arrow" data-icon="arrow-up-right"></i></a>
+        <a href="#documents" class="nav-link" data-page="documents"><i data-icon="file"></i>Invoices</a>
+        <a href="#approvals" class="nav-link" data-page="approvals"><i data-icon="check-circle"></i>Approvals<span class="nav-count" id="business-approval-count">0</span></a>
+        <a href="#cases" class="nav-link" data-page="cases"><i data-icon="layers"></i>Orders</a>
+        <div class="nav-label">SETUP</div>
+        <a href="#workflows" class="nav-link" data-page="workflows"><i data-icon="branch"></i>Approval flows</a>
+        <a href="#applications" class="nav-link" data-page="applications"><i data-icon="globe"></i>Integrations</a>
         <a href="#settings" class="nav-link" data-page="settings"><i data-icon="settings"></i>Settings</a>
+        <div class="nav-label engine-link">ENGINE CONSOLE</div>
+        <a href="#engine" class="nav-link engine-link" data-page="engine"><i data-icon="terminal"></i>Engine overview</a>
+        <a href="#activity" class="nav-link engine-link" data-page="activity"><i data-icon="activity"></i>All activity</a>
+        <a href="#map" class="nav-link engine-link" data-page="map"><i data-icon="branch"></i>Integration map</a>
+        <a href="#explorer" class="nav-link engine-link" data-page="explorer"><i data-icon="search"></i>Event explorer</a>
+        <a href="#ledger" class="nav-link engine-link" data-page="ledger"><i data-icon="database"></i>Delivery ledger</a>
+        <a href="#routing" class="nav-link engine-link" data-page="routing"><i data-icon="branch"></i>Event routing</a>
+        <a href="#templates" class="nav-link engine-link" data-page="templates"><i data-icon="sparkles"></i>Templates</a>
+        <a href="#synchronization" class="nav-link engine-link" data-page="synchronization"><i data-icon="activity"></i>Two-way sync</a>
+        <a href="#connections" class="nav-link engine-link" data-page="connections"><i data-icon="branch"></i>Connections</a>
+        <a href="#lab" class="nav-link engine-link" data-page="lab"><i data-icon="flask"></i>Failure lab</a>
+        <div class="nav-label engine-link">FILE FAN-OUT</div>
+        <a href="#overview" class="nav-link engine-link" data-page="overview"><i data-icon="grid"></i>Overview</a>
+        <a href="#runs" class="nav-link engine-link" data-page="runs"><i data-icon="layers"></i>Pipeline runs<span class="nav-count" id="run-count">0</span></a>
+        <a href="#destinations" class="nav-link engine-link" data-page="destinations"><i data-icon="branch"></i>Destinations</a>
+        <a href="#failures" class="nav-link engine-link" data-page="failures"><i data-icon="inbox"></i>Dead-letter queue<span class="nav-count" id="dlq-count">0</span></a>
+        <a href="#guide" class="nav-link engine-link" data-page="guide"><i data-icon="book"></i>Quick guide<i class="nav-arrow" data-icon="arrow-up-right"></i></a>
       </nav>
       <div class="sidebar-bottom">
-        <div class="local-card"><div><span class="status-dot"></span>Local environment</div><p>Your data stays on this machine.</p><span class="mono">ENGINE v<span id="engine-version">1.0.0</span></span></div>
-        <a class="profile" href="#settings" title="Workspace settings"><span class="profile-avatar">LW</span><span>Local workspace<small>Developer</small></span><i data-icon="chevrons"></i></a>
+        <div class="local-card"><div><span class="status-dot"></span>Local environment</div><p>Your data stays on this machine.</p><span class="mono">VERSION <span id="engine-version">1.0.0</span></span></div>
+        <a class="profile" href="#settings" title="Workspace settings"><span class="profile-avatar">LW</span><span>Local workspace<small>This computer</small></span><i data-icon="chevrons"></i></a>
       </div>
     </aside>
     <div id="sidebar-resizer" class="panel-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="sidebar" aria-label="Resize navigation sidebar" title="Drag to resize sidebar. Double-click to reset."></div>
 
     <div class="main-shell">
-      <header class="topbar"><div class="breadcrumb"><span class="mobile-brand">d·</span><button type="button" class="icon-button" id="sidebar-toggle" aria-controls="sidebar" aria-label="Collapse sidebar"><i data-icon="panel"></i></button><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumb-page">Overview</strong></div><div class="topbar-right"><span class="connection-pill" id="connection-pill"><span class="status-dot"></span>Connecting</span><span class="topbar-divider"></span><button type="button" class="icon-button" id="theme-toggle" aria-label="Toggle color theme"></button><button class="icon-button" id="help-button" aria-label="Open quick guide"><i data-icon="help"></i></button><span class="small-avatar">D</span></div></header>
+      <header class="topbar"><div class="breadcrumb"><span class="mobile-brand">p·</span><button type="button" class="icon-button" id="sidebar-toggle" aria-controls="sidebar" aria-label="Collapse sidebar"><i data-icon="panel"></i></button><span>Parakh</span><span class="crumb-slash">/</span><strong id="breadcrumb-page">Overview</strong></div><div class="topbar-right"><span class="connection-pill" id="connection-pill"><span class="status-dot"></span>Connecting</span><span class="topbar-divider"></span><button type="button" class="icon-button" id="theme-toggle" aria-label="Toggle color theme"></button><button class="icon-button" id="help-button" aria-label="Open quick guide"><i data-icon="help"></i></button><span class="small-avatar">P</span></div></header>
       <main id="main-content">
-        <div class="page-heading"><div><div class="eyebrow">DURABLE ENGINE</div><h1 id="page-title">Overview</h1><p id="page-description">One source. Every destination. A little more visibility.</p></div><div class="heading-actions"><button class="button button-secondary" id="export-button"><i data-icon="download"></i>Export report</button><button class="button button-primary" id="new-run-button"><i data-icon="plus"></i>New pipeline run</button></div></div>
+        <div class="page-heading"><div><div class="eyebrow">PARAKH</div><h1 id="page-title">Home</h1><p id="page-description">One source. Every destination. A little more visibility.</p></div><div class="heading-actions"><button class="button button-secondary" id="export-button"><i data-icon="download"></i>Export report</button><button class="button button-primary" id="new-run-button"><i data-icon="plus"></i>New pipeline run</button></div></div>
 
         <section id="page-home" class="page-section" hidden></section>
+        <section id="page-engine" class="page-section" hidden></section>
         <section id="page-activity" class="page-section" hidden></section>
         <section id="page-map" class="page-section" hidden></section>
         <section id="page-explorer" class="page-section" hidden></section>
@@ -111,9 +112,9 @@
 
         <section id="page-guide" class="page-section" hidden><div class="guide-grid"><article class="panel guide-intro"><span class="guide-mark">d·</span><h2>Trace a file delivery</h2><p>Durable Engine reads a file once and sends every record to each destination, in the format it expects.</p><button class="button button-primary" data-action="new-run">Build a pipeline<i data-icon="arrow-right"></i></button></article><article class="panel guide-steps"><div><span>01</span><section><h3>Pick your source</h3><p>Use the bundled CSV, JSONL, or fixed-width sample. You can also upload a CSV or JSONL file up to 2 MB.</p></section></div><div><span>02</span><section><h3>Choose destinations</h3><p>Send each record through any combination of JSON, Protobuf, XML, and Avro transformations.</p></section></div><div><span>03</span><section><h3>Run, observe, inspect</h3><p>Select Trace file events to follow a row to its delivery receipts. Open All activity for the history of every batch.</p></section></div></article></div><div class="info-note"><i data-icon="info"></i><p>Ten source records sent to four destinations produce forty delivery outcomes. Throughput is measured in destination deliveries per second.</p></div></section>
 
-        <section id="page-settings" class="page-section" hidden><div class="panel settings-panel"><div class="panel-header"><div><h2>Workspace settings</h2><p>Local preferences for this browser.</p></div></div><form id="settings-form"><div class="setting-row"><div><label for="refresh-interval">Refresh interval</label><p>How often the dashboard checks for run updates.</p></div><select id="refresh-interval"><option value="1000">Every second</option><option value="2000">Every 2 seconds</option><option value="5000">Every 5 seconds</option></select></div><div class="setting-row"><div><label for="default-workers">Default workers per destination</label><p>Starting value for new pipeline runs.</p></div><select id="default-workers"><option value="1">1 worker</option><option value="2">2 workers</option><option value="4">4 workers</option><option value="8">8 workers</option><option value="16">16 workers</option></select></div><div class="setting-row"><div><strong>Destination mode</strong><p>Runs execute locally with simulated destination connections.</p></div><span class="badge badge-neutral">Mock</span></div><div class="settings-footer"><span>Preferences are stored on this device.</span><button class="button button-primary" type="submit">Save preferences</button></div></form></div></section>
+        <section id="page-settings" class="page-section" hidden><div class="panel settings-panel"><div class="panel-header"><div><h2>Workspace settings</h2><p>Local preferences for this browser.</p></div></div><form id="settings-form"><div class="setting-row"><div><label for="engine-console">Show engine console</label><p>Technical pages for administrators and support: deliveries, events, routing, connections and the failure lab.</p></div><input id="engine-console" type="checkbox"></div><div class="setting-row"><div><label for="refresh-interval">Refresh interval</label><p>How often the dashboard checks for run updates.</p></div><select id="refresh-interval"><option value="1000">Every second</option><option value="2000">Every 2 seconds</option><option value="5000">Every 5 seconds</option></select></div><div class="setting-row engine-link"><div><label for="default-workers">Default workers per destination</label><p>Starting value for new pipeline runs.</p></div><select id="default-workers"><option value="1">1 worker</option><option value="2">2 workers</option><option value="4">4 workers</option><option value="8">8 workers</option><option value="16">16 workers</option></select></div><div class="setting-row engine-link"><div><strong>Destination mode</strong><p>Runs execute locally with simulated destination connections.</p></div><span class="badge badge-neutral">Mock</span></div><div class="settings-footer"><span>Preferences are stored on this device.</span><button class="button button-primary" type="submit">Save preferences</button></div></form></div></section>
 
-        <footer class="page-footer"><span>Built for data that needs to get somewhere.</span><span><span class="tiny-dot green"></span>Durable Engine<span class="footer-slash">/</span>Local workspace</span></footer>
+        <footer class="page-footer"><span>Every bill, checked before you pay.</span><span><span class="tiny-dot green"></span>Parakh<span class="footer-slash">/</span>Local workspace</span></footer>
       </main>
     </div>
   </div>

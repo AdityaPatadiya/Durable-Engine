@@ -11,6 +11,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
   const base = "/v1/business";
   const pages = [
     "home",
+    "engine",
     "map",
     "explorer",
     "activity",
@@ -87,7 +88,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
     element.id = id;
     element.className =
       "business-dialog" + (wide ? " business-dialog-wide" : "");
-    element.innerHTML = `<div class="dialog-header"><div><span class="eyebrow">BUSINESS WORKSPACE</span><h2>${esc(title)}</h2></div><button type="button" class="icon-button" data-close="${id}" aria-label="Close ${esc(title)}">${icon("x")}</button></div><div class="business-dialog-body">${html}</div>`;
+    element.innerHTML = `<div class="dialog-header"><div><span class="eyebrow">PARAKH</span><h2>${esc(title)}</h2></div><button type="button" class="icon-button" data-close="${id}" aria-label="Close ${esc(title)}">${icon("x")}</button></div><div class="business-dialog-body">${html}</div>`;
     document.body.append(element);
     element.showModal();
     return element;
@@ -173,7 +174,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       tools(
         `<label class="search-field">${icon("search")}<input id="case-search" type="search" placeholder="Order, pallet, incident…" aria-label="Find a business case"></label>`,
       ) +
-      `<section class="panel"><div class="panel-header"><div><h2>Cross-application cases</h2><p>Events, approvals, documents and application results grouped by business reference.</p></div></div><div class="table-scroll"><table><thead><tr><th>Reference</th><th>Case</th><th>Category</th><th>State</th><th>Updated</th><th></th></tr></thead><tbody id="business-cases-body">${caseRows(state.cases)}</tbody></table></div>${!state.cases.length ? empty("No business cases yet", "Start a workflow or attach an event-triggered template to create the first case.") : ""}</section>`;
+      `<section class="panel"><div class="panel-header"><div><h2>Orders</h2><p>Each purchase order with its invoices, approvals and postings in one place.</p></div></div><div class="table-scroll"><table><thead><tr><th>Reference</th><th>Case</th><th>Category</th><th>State</th><th>Updated</th><th></th></tr></thead><tbody id="business-cases-body">${caseRows(state.cases)}</tbody></table></div>${!state.cases.length ? empty("No orders yet", "Orders appear here when an invoice flow starts for a purchase order.") : ""}</section>`;
     $("#case-search").oninput = (event) => {
       const query = event.target.value.toLowerCase();
       $("#business-cases-body").innerHTML = caseRows(
@@ -201,7 +202,7 @@ export function initBusiness({ api, toast, escape: esc, icon }) {
       intelligence.overview() +
       payables.overview() +
       workspace.documents() +
-      `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Document</th><th>Partner</th><th>Reference</th><th>Match</th><th>Review</th><th></th></tr></thead><tbody>${state.documents.map((d) => `<tr><td><strong>${esc(d.filename)}</strong><small class="row-secondary">${esc(date(d.created))}</small>${intelligence.labels(d.validation)}${d.actor?.startsWith("email:") ? badge("email") : ""}</td><td>${esc(d.partner_id)}</td><td>${esc(d.validation.reference || d.extracted.po_number || "Needs review")}</td><td>${badge(d.state === "superseded" ? "superseded" : d.validation.duplicates?.length ? "possible_duplicate" : d.validation.valid ? "matched" : "needs_review")}</td><td>${badge(d.state)}</td><td>${button(d.state === "needs_review" ? "Review" : "Inspect", `data-document="${esc(d.id)}"`)}${payables.versionsButton(d.id)}</td></tr>`).join("")}</tbody></table></div>${!state.documents.length ? empty("Request a partner document", "Start the supplier-invoice template, then upload through the workspace or partner portal.", button("Invoice workflow", 'data-template-run="supplier-invoice"', "primary")) : ""}</section>`;
+      `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Document</th><th>Supplier</th><th>Purchase order</th><th>Match</th><th>Review</th><th></th></tr></thead><tbody>${state.documents.map((d) => `<tr><td><strong>${esc(d.filename)}</strong><small class="row-secondary">${esc(date(d.created))}</small>${intelligence.labels(d.validation)}${d.actor?.startsWith("email:") ? badge("email") : ""}</td><td>${esc(d.partner_id)}</td><td>${esc(d.validation.reference || d.extracted.po_number || "Needs review")}</td><td>${badge(d.state === "superseded" ? "superseded" : d.validation.duplicates?.length ? "possible_duplicate" : d.validation.valid ? "matched" : "needs_review")}</td><td>${badge(d.state)}</td><td>${button(d.state === "needs_review" ? "Review" : "Inspect", `data-document="${esc(d.id)}"`)}${payables.versionsButton(d.id)}</td></tr>`).join("")}</tbody></table></div>${!state.documents.length ? empty("No invoices yet", "Start the supplier invoice flow, then upload an invoice here or ask the supplier to use the supplier portal.", button("Start invoice flow", 'data-template-run="supplier-invoice"', "primary")) : ""}</section>`;
   }
   function renderApps() {
     $("#page-applications").innerHTML =

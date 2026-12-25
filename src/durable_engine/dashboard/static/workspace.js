@@ -448,9 +448,79 @@ export function workspaceView({
       true,
     );
   }
+  // Customer home: invoice outcomes in business language. Engine details live on #engine.
+  function invoiceHome() {
+    const s = state.summary || {},
+      w = state.workspace,
+      d = w.delivery_counts || {};
+    const invoices = state.documents.filter(
+      (x) =>
+        (x.validation.profile || "invoice") === "invoice" &&
+        x.state !== "superseded",
+    );
+    const open = invoices.filter((x) => x.state === "needs_review");
+    const checks = [
+      ["Possible duplicate invoices", (x) => x.validation.duplicates?.length],
+      [
+        "Goods not fully received",
+        (x) =>
+          x.validation.three_way && x.validation.three_way.status !== "received",
+      ],
+      ["High payment risk", (x) => x.validation.risk?.level === "high"],
+      ["GST registration problem", (x) => x.validation.gst?.state === "blocked"],
+    ].map(([name, test]) => [name, open.filter(test)]);
+    const flagged = new Set(checks.flatMap(([, items]) => items));
+    const rupees = [...flagged]
+      .filter((x) => (x.extracted.currency || "INR") === "INR")
+      .reduce((sum, x) => sum + (Number(x.extracted.total) || 0), 0);
+    const money = new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      maximumFractionDigits: 0,
+    }).format(rupees);
+    const metrics = [
+      ["Invoices to review", open.length, "file", "documents"],
+      ["Waiting for approval", s.pending_approvals, "check-circle", "approvals"],
+      [
+        "Approved invoices",
+        invoices.filter((x) => x.state === "approved").length,
+        "layers",
+        "documents",
+      ],
+      ["Awaiting supplier upload", w.open_requests.length, "inbox", "documents"],
+    ];
+    const problems = (d.failed || 0) + (d.uncertain || 0);
+    const recent = invoices
+      .slice(0, 6)
+      .map(
+        (x) =>
+          `<button class="ws-row" data-document="${esc(x.id)}"><span class="ws-icon">${icon("file")}</span><span><strong>${esc(x.extracted.invoice_number || x.filename)}</strong><small>${esc(x.partner_id)} · ${esc(x.validation.reference || x.extracted.po_number || "No purchase order yet")} · ${esc(date(x.created))}</small></span>${badge(x.state)}${icon("arrow-right")}</button>`,
+      )
+      .join("");
+    const start = [
+      state.identity?.role !== "viewer"
+        ? button(icon("upload") + "Upload an invoice", 'data-business="upload"', "primary")
+        : "",
+      state.example.po_number
+        ? button(icon("download") + "Download sample invoice", 'data-business="sample-invoice"')
+        : "",
+      link("documents", "Open invoices"),
+    ].join("");
+    return `<div class="ws-stack">
+ <section class="ws-hero"><div><div class="ws-kicker">${icon("check-circle")} BEFORE YOU PAY</div><h2>Every supplier invoice, checked</h2><p>Parakh compares each invoice with its purchase order and the goods you received, flags duplicates, payment-detail changes and GST problems, then sends it for approval.</p>
+ <div class="ws-actions">${start}</div></div>
+ <div class="ws-art" aria-hidden="true"><svg viewBox="0 0 330 144"><path d="M38 72H84C119 72 99 34 140 34H175C227 34 206 72 253 72H293 M84 72C119 72 99 110 140 110H175C227 110 206 72 253 72"/><circle r="4" cx="84" cy="72"/><circle r="4" cx="253" cy="72"/></svg>${["file", "layers", "check-circle", "lock"].map((x) => `<span>${icon(x)}</span>`).join("")}</div></section>
+ <div class="ws-metrics">${metrics.map(([name, value, i, page]) => `<a class="panel" href="#${page}"><span class="ws-icon">${icon(i)}</span><span>${name}<strong>${count(value)}</strong></span></a>`).join("")}</div>
+ <div class="ws-columns"><section class="panel ws-card"><header><h2>Recent invoices</h2>${link("documents", "View all")}</header>${recent || empty("No invoices yet. Upload one, or ask suppliers to send invoices through the supplier portal or by email.")}</section>
+ <div class="ws-stack"><section class="panel ws-card"><header><h2>Caught before payment</h2>${icon("alert")}</header><p class="parakh-amount"><strong>${money}</strong>in invoices flagged for review</p>${checks.map(([name, items]) => `<a class="ws-queue" href="#documents">${name}<strong class="${items.length ? "ws-warn" : ""}">${count(items.length)}</strong></a>`).join("")}</section>
+ <section class="panel ws-card"><header><h2>Needs attention</h2>${icon("inbox")}</header>
+ <a class="ws-queue" href="#approvals">Approvals waiting for you<strong class="${s.pending_approvals ? "ws-warn" : ""}">${count(s.pending_approvals)}</strong></a>
+ <a class="ws-queue" href="#documents">Invoices to review<strong class="${open.length ? "ws-warn" : ""}">${count(open.length)}</strong></a>
+ ${problems ? `<a class="ws-queue" href="#ledger">Postings to check before retrying<strong class="ws-warn">${count(problems)}</strong></a>` : ""}</section></div></div></div>`;
+  }
   function documents() {
     const open = state.workspace.open_requests;
-    return `<div class="ws-stack ws-docs"><section class="panel ws-card"><header><h2>Awaiting partner upload · ${open.length}</h2><a class="ws-link" href="/partner" target="_blank" rel="noopener">Partner portal ${icon("arrow-up-right")}</a></header>
+    return `<div class="ws-stack ws-docs"><section class="panel ws-card"><header><h2>Awaiting supplier upload · ${open.length}</h2><a class="ws-link" href="/partner" target="_blank" rel="noopener">Supplier portal ${icon("arrow-up-right")}</a></header>
  ${open.map((r) => `<div class="ws-row"><span class="ws-icon">${icon("file")}</span><span><strong>${esc(r.title)}</strong><small>${esc(r.partner_id)} · ${esc(title(r.profile))} · ${esc(r.reference)}</small></span>${button("Case", `data-case="${esc(r.case_id)}"`)}${state.identity.role !== "viewer" ? button("Upload", `data-upload-case="${esc(r.case_id)}" data-upload-request="${esc(r.id)}"`) : ""}</div>`).join("") || empty("All requests have been answered. New requests appear when a workflow reaches a document step.")}</section>
  <section class="panel ws-card"><header><h2>Verification profiles</h2>${link("routing", "Manage rules")}</header><div class="ws-actions">${state.routing.profiles.map((p) => button(esc(p.name), action("profile", p.id))).join("")}</div></section>
  <div class="ws-actions"><h2>Received documents</h2><select id="ws-profile" aria-label="Document profile">${opt("", "All profiles", profile)}${state.routing.profiles.map((p) => opt(p.id, p.name, profile)).join("")}</select><select id="ws-filter" aria-label="Document status">${["", "needs_review", "approved", "rejected", "superseded", "mismatch", "possible_duplicate", "waiting_for_goods", "high_risk", "AI_assisted", "signature_blocked", "verified_PDF", "email", "GST_verified", "GST_blocked"].map((v) => opt(v, title(v) || "All statuses", filter)).join("")}</select></div></div>`;
@@ -550,7 +620,7 @@ export function workspaceView({
     if (!state.workspace) return;
     filterDocs();
     const page = location.hash.slice(1) || "home";
-    const render = { home, map: integrationMap, explorer, activity }[page];
+    const render = { home: invoiceHome, engine: home, map: integrationMap, explorer, activity }[page];
     if (typeof render !== "function" || !$("#page-" + page)) return;
     update($("#page-" + page), render());
     if (page === "activity" || page === "explorer")

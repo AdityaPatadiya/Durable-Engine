@@ -1,6 +1,6 @@
 # Invoice controls
 
-Open the [Verification center](http://127.0.0.1:8088/#documents). The **Invoice checks** card summarizes pending invoices, missing goods, suspected duplicates and invoices ready for review among the 200 most recent uploads. The invoice approval transaction checks the full stored history, including records outside that list.
+Open [Invoices](http://127.0.0.1:8088/#documents). The **Invoice checks** card summarizes pending invoices, missing goods, suspected duplicates and invoices ready for review among the 200 most recent uploads. The invoice approval transaction checks the full stored history, including records outside that list.
 
 ## Try a correction and two deliveries
 
@@ -11,7 +11,7 @@ DURABLE_ENGINE_EXAMPLES=0 .venv/bin/durable-engine serve --port 8099 --data-dir 
 ```
 
 1. Choose **Purchase orders → Create purchase order**. Use order `PO-751`, supplier `rivermill` and currency `INR`. Enter the two lines below. The total should be ₹1,500.
-2. Install **Supplier invoice exchange** under Templates. Run the workflow with the saved order and reference `V-456`. In the Verification center, find the open request and select **Upload**.
+2. Install **Supplier invoice exchange** under Templates. Run the workflow with the saved order and reference `V-456`. On the Invoices page, find the open request and select **Upload**.
 3. Upload [invoice-original.json](../examples/payables/invoice-original.json). Its total of ₹1,600 disagrees with the lines. Enter a review note and reject it.
 4. Use the same request to upload [invoice-corrected.json](../examples/payables/invoice-corrected.json). Open **Version history**. The total changed to ₹1,500. You can compare any two submissions in this history and download the originals.
 5. Close history and select **Goods receipts**. Record the first delivery as `GRN-483`. Check the outstanding quantity. An invoice that matches the purchase order is still blocked while six rolls are missing.

@@ -53,15 +53,16 @@ const defaultDestinations = [
   { id: 'wide_column_db', name: 'Wide-column database', format: 'avro', rate: 1000 },
 ];
 const pageMeta = {
-  home: ['Workspace overview', 'Track your workflows, decisions and deliveries in one place.'],
+  home: ['Home', 'Invoices to check, decisions waiting and problems caught before payment.'],
+  engine: ['Engine overview', 'Workflow runs, events and deliveries handled by the engine behind Parakh.'],
   activity: ['All activity', 'Inspect workflow runs, file batches, synchronization and individual deliveries.'],
   map: ['Integration map', 'Follow each connection from its source through the configured steps to its destination.'],
   explorer: ['Event explorer', 'Search the journal and follow an event through each route and receipt.'],
-  workflows: ['Workflows', 'Connect decisions, people and application actions into one business process.'],
-  approvals: ['Approval inbox', 'Review a proposal, make corrections and record a business decision.'],
-  cases: ['Business cases', 'Follow an order, shipment or incident across applications and people.'],
-  documents: ['Verification center', 'Review partner uploads, check evidence and follow outstanding requests.'],
-  applications: ['Applications', 'Choose a connector and attach the services your workflows use.'],
+  workflows: ['Approval flows', 'The steps each invoice goes through: checks, approvals and posting to your accounts.'],
+  approvals: ['Approvals', 'Invoices and requests waiting for your decision.'],
+  cases: ['Orders', 'Follow each purchase order through its invoices, approvals and postings.'],
+  documents: ['Invoices', 'Check each supplier invoice against the purchase order and the goods you received.'],
+  applications: ['Integrations', 'Connect your accounting software, email and the other applications Parakh works with.'],
   synchronization: ['Two-way synchronization', 'Choose who owns each field, preview changes and review differences.'],
   routing: ['Event routing', 'Connect events to workflows and pipelines, import records and manage document checks.'],
   templates: ['Templates', 'Start with a working business flow and adapt it in the visual builder.'],
@@ -81,7 +82,7 @@ try {
   if ([1000, 2000, 5000].includes(saved.interval)) preferences.interval = saved.interval;
   if ([1, 2, 4, 8, 16].includes(saved.workers)) preferences.workers = saved.workers;
 } catch { /* Browser storage is optional. */ }
-const state = { connected: false, current: null, history: [], destinations: defaultDestinations, selected: null, page: 'overview', failures: [], failureRun: null, failureKey: '', failureLoading: false };
+const state = { connected: false, current: null, history: [], destinations: defaultDestinations, selected: null, page: 'home', failures: [], failureRun: null, failureKey: '', failureLoading: false };
 let pollTimer;
 let toastTimer;
 let submitting = false;
@@ -294,11 +295,11 @@ async function refresh() {
     const result = await api('/api/status');
     Object.assign(state, { connected: true, current: result.current, history: result.history, destinations: result.destinations });
     $('#engine-version').textContent = result.version;
-    $('#connection-pill').innerHTML = '<span class="status-dot"></span>Engine connected';
+    $('#connection-pill').innerHTML = '<span class="status-dot"></span>Connected';
     $('#connection-pill').classList.remove('offline');
   } catch {
     state.connected = false;
-    $('#connection-pill').innerHTML = '<span class="status-dot"></span>Engine disconnected';
+    $('#connection-pill').innerHTML = '<span class="status-dot"></span>Disconnected';
     $('#connection-pill').classList.add('offline');
   }
   render();
@@ -314,10 +315,10 @@ function navigate() {
   document.body.dataset.view = state.page;
   $('#breadcrumb-page').textContent = title;
   $('#page-description').textContent = description;
-  document.title = `${title} · Durable Engine`;
+  document.title = `${title} · Parakh`;
   document.querySelectorAll('.page-section').forEach((section) => { section.hidden = section.id !== `page-${state.page}`; });
   document.querySelectorAll('.nav-link').forEach((link) => { link.classList.toggle('active', link.dataset.page === state.page); link.setAttribute('aria-current', link.dataset.page === state.page ? 'page' : 'false'); });
-  document.querySelector('.heading-actions').hidden = ['home', 'map', 'activity', 'explorer', 'ledger', 'connections', 'lab', 'workflows', 'approvals', 'cases', 'documents', 'applications', 'synchronization', 'routing', 'templates'].includes(state.page);
+  document.querySelector('.heading-actions').hidden = ['home', 'engine', 'map', 'activity', 'explorer', 'ledger', 'connections', 'lab', 'workflows', 'approvals', 'cases', 'documents', 'applications', 'synchronization', 'routing', 'templates', 'settings'].includes(state.page);
   render();
 }
 
@@ -352,6 +353,16 @@ async function startRun(payload) {
 }
 
 $('#sink-choices').innerHTML = defaultDestinations.map((sink) => `<label class="sink-choice"><input type="checkbox" name="sink" value="${sink.id}" checked>${escape(sink.name)}<span class="format-tag">${sink.format.toUpperCase()}</span></label>`).join('');
+function setEngineConsole(on) {
+  document.body.classList.toggle('show-engine', on);
+  $('#engine-console').checked = on;
+}
+try { setEngineConsole(localStorage.getItem('parakh-engine-console') === '1'); } catch { setEngineConsole(false); }
+$('#engine-console').addEventListener('change', (event) => {
+  setEngineConsole(event.target.checked);
+  try { localStorage.setItem('parakh-engine-console', event.target.checked ? '1' : '0'); } catch { /* Browser storage is optional. */ }
+  toast(event.target.checked ? 'Engine console shown in the sidebar.' : 'Engine console hidden.');
+});
 $('#refresh-interval').value = preferences.interval;
 $('#default-workers').value = preferences.workers;
 $('#new-run-button').addEventListener('click', openRunDialog);

@@ -836,3 +836,10 @@ button.ws-node:hover {
     padding: 10px;
   }
 }
+
+/* Parakh: technical engine pages stay out of the sidebar until the console is switched on in Settings. */
+body:not(.show-engine) .engine-link { display: none !important; }
+.setting-row input[type="checkbox"]#engine-console { width: 20px; height: 20px; accent-color: var(--green-dark); }
+.parakh-amount { font-size: 1.05rem; margin: 0; }
+.parakh-amount strong { font-size: 1.6rem; display: block; }
+.sidebar nav > .nav-label:first-child { margin-top: 16px; }

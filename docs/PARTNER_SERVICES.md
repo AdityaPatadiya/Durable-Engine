@@ -1,6 +1,6 @@
 # Email intake, decision notifications and GST checks
 
-Open **[Verification center](http://127.0.0.1:8088/#documents) → Email & GST** as an administrator. Partner settings are stored in the workspace journal. Server credentials come from environment variables. The dashboard only displays whether each connection is configured and what happened during checks.
+Open **[Invoices](http://127.0.0.1:8088/#documents) → Email & GST** as an administrator. Partner settings are stored in the workspace journal. Server credentials come from environment variables. The dashboard only displays whether each connection is configured and what happened during checks.
 
 ## Try the entire document flow without external accounts
 
@@ -11,7 +11,7 @@ DURABLE_IMAP_HOST= DURABLE_SMTP_HOST= DURABLE_GST_TOKEN= DURABLE_ENGINE_EXAMPLES
   .venv/bin/durable-engine serve --port 8099 --data-dir "$(mktemp -d)"
 ```
 
-1. Open [Verification center on the test dashboard](http://127.0.0.1:8099/#documents) and select **Purchase orders → Create purchase order**. Use `PO-751`, partner `rivermill` and currency INR. Enter 10 units of `ROLL-4` at ₹100 and 1 unit of `BOX-5` at ₹500.
+1. Open [Invoices on the test dashboard](http://127.0.0.1:8099/#documents) and select **Purchase orders → Create purchase order**. Use `PO-751`, partner `rivermill` and currency INR. Enter 10 units of `ROLL-4` at ₹100 and 1 unit of `BOX-5` at ₹500.
 2. Install the **Supplier invoice exchange** template, start it with reference `V-456` and the order above, and wait for the open document request. Under **Goods receipts**, record the full quantities.
 3. In **Email & GST**, enter partner `rivermill` and email `billing@rivermill.example`. Enable both email options. Leave the required GSTIN blank for this first test. Save settings.
 4. Import [rivermill.eml](../examples/payables/rivermill.eml). The subject contains `[PO: PO-751]`. The attached invoice goes through the same extraction, archive, risk and three-way checks as a portal upload. The fictional GSTIN shows **format only**. This checks the identifier locally and makes no external request.

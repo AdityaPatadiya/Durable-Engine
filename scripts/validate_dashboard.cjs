@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
   const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  // Engine pages are hidden from the Parakh sidebar unless the console is switched on.
+  await page.addInitScript(() => localStorage.setItem('parakh-engine-console', '1'));
   await page.goto(base+'/#ledger');
   await page.getByRole('heading', { name: 'Delivery ledger', exact: true }).waitFor();
   await page.getByText('Destination deliveries', { exact: true }).waitFor();

@@ -648,7 +648,7 @@ def sample_pdf(po: dict[str, Any], example: dict[str, str]) -> bytes:
     label(48, 311, "INVOICE SUMMARY  /  " + po["currency"], 10, teal, "F2")
     label(48, 276, f"Total: {po['total']}", 24, teal, "F2")
     label(48, 88, "Fictional training document. No payment is due.", 11, ink, "F2")
-    label(48, 66, "Use only with the example purchase order in Durable Engine.", 10)
+    label(48, 66, "Use only with the example purchase order in Parakh.", 10)
     content = "\n".join(commands)
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",

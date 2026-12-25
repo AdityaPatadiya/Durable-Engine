@@ -1,6 +1,6 @@
 # Document screening
 
-Open **[Verification center](http://127.0.0.1:8088/#documents)**. The screening card counts AI-assisted documents, verified PDFs, high-risk submissions and signature blocks across the most recent 200 uploads, including reviewed files. Use the status filter under **Received documents** to find each group. Click **Review** or **Inspect** to see the evidence.
+Open **[Invoices](http://127.0.0.1:8088/#documents)**. The screening card counts AI-assisted documents, verified PDFs, high-risk submissions and signature blocks across the most recent 200 uploads, including reviewed files. Use the status filter under **Received documents** to find each group. Click **Review** or **Inspect** to see the evidence.
 
 ## Try the features locally
 
@@ -29,7 +29,7 @@ In a second terminal, generate fictional files with a fresh seven-day test certi
 ```
 
 1. In the disposable workspace create order `PO1` for partner `acme` in INR. Enter 4 units of SKU `A` at ₹20 and 1 unit of `B` at ₹25. Record both quantities under **Goods receipts**.
-2. Start the supplier invoice workflow for that order with a new reference. Go to **Verification center → Trusted issuers**. Enter partner ID `acme`, paste the contents of `acme-public.pem`, leave trust enabled, and check **Require a signed PDF**. Save.
+2. Start the supplier invoice workflow for that order with a new reference. Go to **Invoices → Trusted issuers**. Enter partner ID `acme`, paste the contents of `acme-public.pem`, leave trust enabled, and check **Require a signed PDF**. Save.
 3. Upload `acme-changed.pdf`. The invoice number changed after signing. Approval is blocked. Reject it with a note and upload `acme-signed.pdf` on the same request. Look for **Verified** and expand **Signer details**.
 4. To test withdrawal of trust before approval, close review and disable the certificate through **Trusted issuers → Edit**. Reopen review. Re-enable it to restore trust. Replacing a certificate also rechecks pending submissions against the new policy.
 

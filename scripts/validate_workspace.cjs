@@ -13,6 +13,10 @@ assert(base, "Set BUSINESS_URL to an empty local test workspace");
       viewport: { width: 1400, height: 960 },
     });
     page.setDefaultTimeout(15000);
+    // Engine pages are hidden from the Parakh sidebar unless the console is switched on.
+    await page.addInitScript(() =>
+      localStorage.setItem("parakh-engine-console", "1"),
+    );
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const nav = async (pageId) => page.click('[data-page="' + pageId + '"]');
@@ -24,7 +28,7 @@ assert(base, "Set BUSINESS_URL to an empty local test workspace");
       return res.json();
     };
     assert.equal((await get("workspace")).event_count, 0);
-    await page.goto(base);
+    await page.goto(base + "/#engine");
     for (const example of ["shipment", "security"]) {
       await page.click('[data-workspace="tour"][data-key="' + example + '"]');
       await page.waitForSelector("#ws-tour .ws-active");
