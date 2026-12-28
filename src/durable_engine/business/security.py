@@ -109,6 +109,8 @@ class Access:
             return bool(role == "manager")
         if role == "viewer":
             return False
+        if part == "audit":
+            return role == "manager"
         return (
             part.endswith("/decide")
             or part.endswith("/review")

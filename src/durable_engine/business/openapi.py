@@ -312,6 +312,35 @@ def extend(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
                 }
             },
         }
+    route("/audit", "post", "Audit a purchase register export for money at risk")
+    route("/audit/sample", "get", "Download the fictional sample purchase register")
+    paths["/v1/business/audit/sample"]["get"]["responses"]["200"]["content"] = {
+        "text/csv": {"schema": {"type": "string"}}
+    }
+    paths["/v1/business/audit"]["post"]["requestBody"] = {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {
+                        "file": {
+                            "type": "string",
+                            "format": "binary",
+                            "description": "Purchase register as .xlsx or CSV",
+                        },
+                        "company_gstin": {"type": "string"},
+                        "company_name": {"type": "string"},
+                        "mapping": {
+                            "type": "string",
+                            "description": "Optional JSON object of field to column numbers",
+                        },
+                    },
+                }
+            }
+        },
+    }
     for path in (
         "/documents/{id}/download",
         "/portal/documents/{id}/download",

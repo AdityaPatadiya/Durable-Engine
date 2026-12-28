@@ -11,8 +11,15 @@ One. Suppliers send invoices through the supplier portal or by email.
 It is built for Indian MSMEs that buy from many suppliers (manufacturers,
 distributors and wholesalers) and for the CA firms that keep their books.
 
+**[Invoice audit](docs/INVOICE_AUDIT.md)** checks an exported purchase register
+(Tally Excel or CSV) for bills entered twice and GST problems and produces a
+shareable report of the money at risk, with no setup and without storing the
+file. Run `durable-engine audit register.xlsx --report report.html` or open
+**Invoice audit** in the dashboard.
+
 The dashboard sidebar shows the product pages: **Home**, **Invoices**,
-**Approvals**, **Orders**, **Approval flows**, **Integrations** and **Settings**.
+**Approvals**, **Orders**, **Invoice audit**, **Approval flows**,
+**Integrations** and **Settings**.
 Technical pages (delivery ledger, event explorer, event routing, templates,
 connections, two-way sync, failure lab and the file fan-out demo) form the
 **engine console**. Turn it on under **Settings → Show engine console**. Those

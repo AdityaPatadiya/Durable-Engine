@@ -35,6 +35,7 @@ dependencies = [
     "onnxruntime>=1.21,<1.25",
     "tokenizers>=0.21,<0.23",
     "jsonschema>=4.23,<5.0",
+    "openpyxl>=3.1,<4.0",
 ]
 
 [project.optional-dependencies]

@@ -15,6 +15,7 @@ from aiohttp.helpers import content_disposition_header
 
 from durable_engine.business import (
     attachments,
+    audit,
     authenticity,
     documents,
     erp,
@@ -426,6 +427,62 @@ def install(app: web.Application, journal: Journal, run_worker: bool) -> None:
                 raise ValueError("Save a supplier GSTIN first")
             result = partner_services.registration(journal.db, gstin)
         return web.json_response(result)
+
+    async def run_audit(request: web.Request) -> web.Response:
+        """Audit a purchase register in memory. Nothing from the file is stored."""
+        if request.content_type != "multipart/form-data":
+            raise ValueError("Use a multipart upload")
+        content = b""
+        filename = ""
+        fields: dict[str, str] = {}
+        reader = await request.multipart()
+        while part := await reader.next():
+            if not isinstance(part, BodyPartReader):
+                raise ValueError("Nested multipart uploads are not supported")
+            if part.name == "file":
+                if filename:
+                    raise ValueError("Upload one file at a time")
+                filename = (part.filename or "register.csv").replace("\\", "/").split("/")[-1]
+                filename = "".join(c for c in filename if ord(c) >= 32)[:200]
+                chunks = []
+                size = 0
+                while chunk := await part.read_chunk(64 * 1024):
+                    size += len(chunk)
+                    if size > audit.MAX_FILE:
+                        raise ValueError("The register exceeds 10 MiB")
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+            elif part.name in {"company_gstin", "company_name", "mapping"}:
+                value = await part.read(decode=False)
+                if len(value) > 4000:
+                    raise ValueError("Audit settings are too long")
+                fields[part.name] = value.decode("utf-8")
+            else:
+                raise ValueError("Unknown multipart field")
+        if not filename:
+            raise ValueError("Choose a purchase register file")
+        result = await asyncio.to_thread(
+            audit.run,
+            content,
+            filename,
+            company_gstin=fields.get("company_gstin", ""),
+            company_name=fields.get("company_name", ""),
+            mapping=audit.parse_mapping(fields.get("mapping", "")),
+        )
+        result["report_html"] = audit.report_html(result)
+        result["findings_csv"] = audit.findings_csv(result)
+        return web.json_response(result)
+
+    async def audit_sample(request: web.Request) -> web.Response:
+        return web.Response(
+            body=audit.SAMPLE.read_bytes(),
+            content_type="text/csv",
+            headers={
+                "Content-Disposition": content_disposition_header(
+                    "attachment", filename="sample-purchase-register.csv"
+                )
+            },
+        )
 
     async def exchange_overview(request: web.Request) -> web.Response:
         with journal.lock:
@@ -956,6 +1013,8 @@ def install(app: web.Application, journal: Journal, run_worker: bool) -> None:
     app.router.add_post(PREFIX + "/document-issuers", issuers)
     app.router.add_get(PREFIX + "/documents", document_list)
     app.router.add_post(PREFIX + "/documents/upload", upload)
+    app.router.add_post(PREFIX + "/audit", run_audit)
+    app.router.add_get(PREFIX + "/audit/sample", audit_sample)
     app.router.add_get(PREFIX + "/documents/{id}", document_detail)
     app.router.add_get(PREFIX + "/documents/{id}/download", download)
     app.router.add_post(PREFIX + "/documents/{id}/review", review_document)

@@ -210,6 +210,65 @@ def verify(data_dir: Path) -> None:
         journal.close()
 
 
+@click.command("audit")
+@click.argument("register", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--company-gstin", default="", help="Your GSTIN, to check IGST against CGST/SGST.")
+@click.option("--company-name", default="", help="Name shown on the report.")
+@click.option(
+    "--report",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write a printable HTML report to this file.",
+)
+@click.option(
+    "--csv", "csv_path", type=click.Path(dir_okay=False, path_type=Path), help="Write findings CSV."
+)
+def audit_register(
+    register: Path,
+    company_gstin: str,
+    company_name: str,
+    report: Path | None,
+    csv_path: Path | None,
+) -> None:
+    """Audit a purchase register (.xlsx or CSV) for repeated bills and GST problems."""
+    from durable_engine.business import audit
+
+    if register.stat().st_size > audit.MAX_FILE:
+        raise click.ClickException("The register exceeds 10 MiB")
+    try:
+        result = audit.run(
+            register.read_bytes(),
+            register.name,
+            company_gstin=company_gstin,
+            company_name=company_name,
+        )
+    except audit.AuditError as error:
+        raise click.ClickException(str(error)) from error
+    s = result["summary"]
+    click.echo(
+        f"{s['rows_checked']:,} entries from {s['suppliers']:,} suppliers "
+        f"({audit.inr(s['purchase_value'])}), {s['period_from']} to {s['period_to']}"
+    )
+    click.echo(
+        f"Likely at risk: {audit.inr(s['likely_at_risk'])} ({s['findings']['high']} findings)"
+    )
+    click.echo(
+        f"Worth checking: {audit.inr(s['worth_checking'])} ({s['findings']['medium']} findings)"
+    )
+    for note in result["notes"]:
+        click.echo("Note: " + note)
+    for finding in result["findings"]:
+        amount = audit.inr(finding["amount"]) if finding["amount"] else "-"
+        click.echo(
+            f"  [{finding['level']}] {amount:>12}  {finding['supplier']}: {finding['detail']}"
+        )
+    if report:
+        report.write_text(audit.report_html(result), encoding="utf-8")
+        click.echo(f"Report: {report}")
+    if csv_path:
+        csv_path.write_text(audit.findings_csv(result), encoding="utf-8", newline="")
+        click.echo(f"Findings CSV: {csv_path}")
+
+
 @click.command("lab")
 @click.option("--output", default="output/platform/experiments", type=click.Path(path_type=Path))
 def lab(output: Path) -> None:
@@ -267,5 +326,5 @@ def bridge(
 
 
 def register(main: click.Group) -> None:
-    for command in (serve, worker, pipeline, ingest, verify, lab, bridge):
+    for command in (serve, worker, pipeline, ingest, verify, audit_register, lab, bridge):
         main.add_command(command)

@@ -292,6 +292,7 @@ async def api_errors(
         multipart_upload = request.path in {
             "/v1/business/documents/upload",
             "/v1/business/portal/upload",
+            "/v1/business/audit",
         }
         email_upload = (
             request.path == "/v1/business/partner-services/import"

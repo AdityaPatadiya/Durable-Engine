@@ -1,6 +1,7 @@
 import { initSidebar } from './panels.js';
 import { initPlatform } from './platform.js';
 import { initBusiness } from './business.js';
+import { initAudit } from './audit.js';
 
 const paths = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -54,6 +55,7 @@ const defaultDestinations = [
 ];
 const pageMeta = {
   home: ['Home', 'Invoices to check, decisions waiting and problems caught before payment.'],
+  audit: ['Invoice audit', 'Check a purchase register for bills entered twice and GST problems before you pay.'],
   engine: ['Engine overview', 'Workflow runs, events and deliveries handled by the engine behind Parakh.'],
   activity: ['All activity', 'Inspect workflow runs, file batches, synchronization and individual deliveries.'],
   map: ['Integration map', 'Follow each connection from its source through the configured steps to its destination.'],
@@ -318,7 +320,7 @@ function navigate() {
   document.title = `${title} · Parakh`;
   document.querySelectorAll('.page-section').forEach((section) => { section.hidden = section.id !== `page-${state.page}`; });
   document.querySelectorAll('.nav-link').forEach((link) => { link.classList.toggle('active', link.dataset.page === state.page); link.setAttribute('aria-current', link.dataset.page === state.page ? 'page' : 'false'); });
-  document.querySelector('.heading-actions').hidden = ['home', 'engine', 'map', 'activity', 'explorer', 'ledger', 'connections', 'lab', 'workflows', 'approvals', 'cases', 'documents', 'applications', 'synchronization', 'routing', 'templates', 'settings'].includes(state.page);
+  document.querySelector('.heading-actions').hidden = ['home', 'audit', 'engine', 'map', 'activity', 'explorer', 'ledger', 'connections', 'lab', 'workflows', 'approvals', 'cases', 'documents', 'applications', 'synchronization', 'routing', 'templates', 'settings'].includes(state.page);
   render();
 }
 
@@ -472,5 +474,6 @@ new ResizeObserver(() => {
 }).observe($('.main-shell'));
 initPlatform({ api, toast, escape, icon });
 initBusiness({ api, toast, escape, icon });
+initAudit({ api, toast, escape, icon });
 navigate();
 void refresh();
